@@ -22,6 +22,7 @@ int opt_fullscreen = 1, opt_filter = 2, opt_sharpen = 1, opt_fxaa = 0, opt_aspec
 int opt_scale = 0;
 int opt_moviecolor = 1;
 int opt_moviefull = 1;     /* movies fill the screen (only the picture, no letterbox) */
+int opt_wide = 0;           /* away missions: 3D in the pillarbox of a wide window */
 int opt_mouselook = 0;      /* away missions: mouse look (Q) */
 int opt_classic_away = 0;  /* away missions at 1997 speed (about 20 fps): timing-tuned spots like the Antilios jump */
 int opt_render = 4;       /* internal resolution of the live 3D (1 = original) */   /* movies from the decoder in 24-bit colour instead of the game's 16-bit copy */
@@ -326,6 +327,19 @@ static void blit(IDirect3DTexture9 *src, UINT sw, UINT sh, IDirect3DPixelShader9
 
 /* where the 640x480 picture goes in a cw x ch client area */
 static int pic_w = 640, pic_h = 480;   /* shape of the picture being shown (a filling movie: 2:1) */
+/* hires_dre.c: how far the pillarbox reaches on each side now, in 640-frame
+   pixels (0: none - the picture fills the width) */
+void present_dest_rect(int cw, int ch, int *dx, int *dy, int *dw, int *dh);
+int present_pillar_640(void)
+{
+    if (!hwnd) return 0;
+    RECT r;
+    GetClientRect(hwnd, &r);
+    int dx, dy, dw, dh;
+    present_dest_rect(r.right, r.bottom, &dx, &dy, &dw, &dh);
+    return dw > 0 && dx > 0 ? dx * 640 / dw : 0;
+}
+
 void present_dest_rect(int cw, int ch, int *dx, int *dy, int *dw, int *dh)
 {
     *dx = 0; *dy = 0; *dw = cw; *dh = ch;
@@ -441,6 +455,8 @@ int present_rgb(const u32 *pix, int sw, int sh)
             IDirect3DTexture9_UnlockRect(ov_tex, 0);
             int vx0 = dx + hires_layer.x * dw / sw, vy0 = dy + hires_layer.y * dh / sh;
             int vx1 = dx + (hires_layer.x + hires_layer.rw) * dw / sw, vy1 = dy + (hires_layer.y + hires_layer.rh) * dh / sh;
+            if (vx0 < 0) vx0 = 0;   /* the window narrowed since the widescreen layer was made */
+            if (vx1 > (int)cw) vx1 = (int)cw;
             D3DVIEWPORT9 vo = {(DWORD)vx0, (DWORD)vy0, (DWORD)(vx1 - vx0), (DWORD)(vy1 - vy0), 0, 1};
             IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHABLENDENABLE, TRUE);
             IDirect3DDevice9_SetRenderState(dev, D3DRS_SRCBLEND, D3DBLEND_ONE);   /* transparent texels are 0,0,0,0 */
@@ -485,6 +501,8 @@ void settings_load(void)
     opt_render = ini_int("video", "RenderScale", 4, 1, 4);
     opt_classic_away = ini_int("video", "ClassicAway", 0, 0, 1);
     opt_mouselook = ini_int("video", "MouseLook", 0, 0, 1);
+    opt_wide = ini_int("video", "Widescreen3D", 0, 0, 1);
+    if (getenv(ENV("WIDE"))) opt_wide = atoi(getenv(ENV("WIDE"))) != 0;
     if (getenv(ENV("CLASSIC"))) opt_classic_away = atoi(getenv(ENV("CLASSIC"))) != 0;
     if (getenv(ENV("RENDER"))) opt_render = atoi(getenv(ENV("RENDER")));
     if (getenv(ENV("SCALE"))) opt_scale = atoi(getenv(ENV("SCALE"))) & 7;
@@ -515,12 +533,13 @@ static void settings_save(void)
     put("RenderScale", opt_render);
     put("ClassicAway", opt_classic_away);
     put("MouseLook", opt_mouselook);
+    put("Widescreen3D", opt_wide);
 }
 
 /* ---------------- menu bar ---------------- */
 enum { ID_FILTER = 1000, ID_SHARP = 1010, ID_FXAA = 1020, ID_ASPECT = 1030, ID_WIN = 1040, ID_FULLSCREEN = 1050,
        ID_SHOWFPS = 1051, ID_CONTROLS = 1060, ID_ABOUT = 1061, ID_SCALE = 1070, ID_MOVIECOLOR = 1080, ID_RENDER = 1090, ID_MOVIEFULL = 1081,
-       ID_CLASSIC = 1100, ID_MOUSELOOK = 1101 };
+       ID_CLASSIC = 1100, ID_MOUSELOOK = 1101, ID_WIDE = 1102 };
 static HMENU g_menu;
 static WINDOWPLACEMENT wpl = { sizeof wpl };
 
@@ -536,6 +555,7 @@ static void update_checks(void)
     CheckMenuRadioItem(g_menu, ID_RENDER + 1, ID_RENDER + 4, ID_RENDER + opt_render, MF_BYCOMMAND);
     CheckMenuItem(g_menu, ID_FULLSCREEN, MF_BYCOMMAND | (opt_fullscreen ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_SHOWFPS, MF_BYCOMMAND | (opt_showfps ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_menu, ID_WIDE, MF_BYCOMMAND | (opt_wide ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_MOUSELOOK, MF_BYCOMMAND | (opt_mouselook ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_CLASSIC, MF_BYCOMMAND | (opt_classic_away ? MF_CHECKED : MF_UNCHECKED));
 }
@@ -594,6 +614,10 @@ static HMENU build_menu(void)
     AppendMenuW(help, MF_STRING, ID_CONTROLS, L"&Controls...");
     AppendMenuW(help, MF_STRING, ID_ABOUT, L"&About...");
     HMENU game = CreatePopupMenu();
+    AppendMenuW(game, MF_STRING, ID_WIDE, L"&Widescreen 3D in away missions");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"In a window wider than 4:3, the 3D view goes on into the sides");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"(needs Internal Resolution 2x or more and Aspect Ratio 4:3)");
+    AppendMenuW(game, MF_SEPARATOR, 0, NULL);
     AppendMenuW(game, MF_STRING, ID_MOUSELOOK, L"&Mouse look in away missions	Q");
     AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"The mouse turns and tilts the view, the cursor is the crosshair,");
     AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"W/S walk, A/D step sideways; Q switches it off and on");
@@ -671,6 +695,7 @@ int present_menu_command(int id)
     else if (id == ID_MOVIEFULL) opt_moviefull = !opt_moviefull;
     else if (id == ID_CLASSIC) opt_classic_away = !opt_classic_away;
     else if (id == ID_MOUSELOOK) opt_mouselook = !opt_mouselook;
+    else if (id == ID_WIDE) opt_wide = !opt_wide;
     else if (id > ID_RENDER && id <= ID_RENDER + 4) opt_render = id - ID_RENDER;
     else if (id >= ID_SCALE && id <= ID_SCALE + 4) opt_scale = id - ID_SCALE;
     else if (id == ID_SHOWFPS) { opt_showfps = !opt_showfps; if (!opt_showfps) SetWindowTextA(hwnd, GAME_TITLE); }

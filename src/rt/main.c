@@ -275,6 +275,30 @@ u32 guest_call(u32 fn, int nargs, ...)
     return r;
 }
 
+/* the same for a native function pointer - e.g. a wrapped function's
+   original (rt_wrap_orig) called again from its wrapper */
+u32 guest_call_fn(void (*f)(void), int nargs, ...)
+{
+    u32 args[16];
+    va_list ap;
+    va_start(ap, nargs);
+    for (int i = 0; i < nargs; i++) args[i] = va_arg(ap, u32);
+    va_end(ap);
+    u32 sp = cpu.r[R_ESP];
+    u32 saved_tail = rt_tail_ret;
+    u32 ebx = cpu.r[R_EBX], esi = cpu.r[R_ESI], edi = cpu.r[R_EDI], ebp = cpu.r[R_EBP];
+    for (int i = nargs - 1; i >= 0; i--) { cpu.r[R_ESP] -= 4; WR32(cpu.r[R_ESP], args[i]); }
+    cpu.r[R_ESP] -= 4;
+    WR32(cpu.r[R_ESP], MAGIC_RET);
+    rt_tail_ret = 0;
+    f();
+    u32 r = cpu.r[R_EAX];
+    cpu.r[R_ESP] = sp;
+    cpu.r[R_EBX] = ebx; cpu.r[R_ESI] = esi; cpu.r[R_EDI] = edi; cpu.r[R_EBP] = ebp;
+    rt_tail_ret = saved_tail;
+    return r;
+}
+
 /* heuristic backtrace: return addresses into the game code found on the guest stack */
 void rt_backtrace(const char *tag)
 {

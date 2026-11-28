@@ -33,6 +33,7 @@ extern char rt_exe_dir[512];
 /* code lookup / calls from native code into guest code */
 void (*rt_lookup(u32 addr))(void);
 u32 guest_call(u32 fn, int nargs, ...);          /* stdcall or cdecl, args left to right */
+u32 guest_call_fn(void (*f)(void), int nargs, ...);   /* the same, a native function pointer */
 
 /* natives: arguments of the API being called (return address at [esp]) */
 #define ARG(i)  RD32(cpu.r[R_ESP] + 4 + 4 * (i))

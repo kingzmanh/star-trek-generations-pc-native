@@ -14,9 +14,14 @@
 #include <windows.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "rt.h"
 
 #define HR_BUF 0x38000000u          /* guest scratch for the N x 8-bit picture */
+#define HR_SIDE_L 0x40000000u       /* widescreen: the view turned 45 degrees left / right */
+#define HR_SIDE_R 0x42000000u
+static int wide_ext;                /* widescreen: base pixels beyond each side of the 640 frame this frame */
+static u32 side_hr;                 /* the horizon row (N x) the sides were rendered with, 16.16 */
 
 static int base_w, base_h, base_flip, set_n = 1;   /* the game's own DRE size, the N it was set to */
 static u32 lo_buf, lo_pitch;                       /* this frame's 1x buffer */
@@ -96,6 +101,41 @@ void N_dre_render(void)
         for (int y = base_h - 40; y < base_h; y++)
             for (int x = base_w / 2 - 40; x < base_w / 2 + 40; x++) nz += RD8(lo_buf + (u32)y * lo_pitch + x) != 0;
         if (nlog++ < 5) rt_log("dre: before render %d non-zero pixels at the weapon spot\n", nz);
+    }
+    /* Game > Widescreen 3D: the view turned 45 degrees each way, rendered
+       first (the normal view last, so the engine is left as it expects);
+       dre_compose fills the pillarbox from them.  A pure turn maps one
+       picture onto the other exactly, so the edges join without a seam. */
+    wide_ext = 0;
+    {
+        extern int opt_wide;
+        int present_pillar_640(void);
+        int ext = opt_wide ? present_pillar_640() : 0;
+        if (ext > 0) {
+            VirtualAlloc(MEM + HR_SIDE_L, (size_t)W * H + 0x10000, MEM_COMMIT, PAGE_READWRITE);
+            VirtualAlloc(MEM + HR_SIDE_R, (size_t)W * H + 0x10000, MEM_COMMIT, PAGE_READWRITE);
+            u16 head = RD16(0x57d9c8);
+            u32 sinv = RD32(0x57d9cc), cosv = RD32(0x57d9d0);
+            u32 pick = RD32(0x552164), counter = RD32(0x57d83c), overlay = RD32(0x57d834);
+            WR32(0x552164, 0);           /* no aiming / using in these */
+            WR32(0x57d834, 0);           /* no weapon overlay */
+            for (int side = 0; side < 2; side++) {
+                u16 h = (u16)(head + (side ? -0x2000 : 0x2000));   /* heading down = turning right */
+                u32 e = RD32(0x55215c) + ((h >> 4) & 0xfff8u);     /* 4b5340: sin / cos from the table */
+                WR16(0x57d9c8, h);
+                WR32(0x57d9cc, RD32(e));
+                WR32(0x57d9d0, RD32(e + 4));
+                guest_call_fn(orig, 2, side ? HR_SIDE_R : HR_SIDE_L, (u32)W);
+                WR32(0x57d83c, counter);
+            }
+            WR16(0x57d9c8, head);
+            WR32(0x57d9cc, sinv);
+            WR32(0x57d9d0, cosv);
+            WR32(0x552164, pick);
+            WR32(0x57d834, overlay);
+            wide_ext = ext;
+            side_hr = RD32(0x57d9d8);
+        }
     }
     u32 sp = cpu.r[R_ESP];
     WR32(sp + 4, HR_BUF);
@@ -198,6 +238,47 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
                    RD8(lo_buf + (u32)y * lo_pitch + x), RD8(HR_BUF + (u32)((y * n + n / 2) * W + x * n + n / 2)));
     }
     hires_layer = (HiresLayer){ layer, W, H, dst_x, dst_y, base_w, base_h, 1 };
+    if (wide_ext > 0) {
+        /* widescreen: one layer from 640 frame column -ext to 640 + ext.  The
+           game's view in its place as above, the game's own side bars left
+           to the picture (transparent), the pillarbox from the turned views:
+           a direction (X, Y/Z) in the view maps into the view turned by a
+           as X' = X cos a - sin a, Z' = X sin a + cos a (Z = 1), columns at
+           cx + f X'/Z', rows around the horizon scaled by 1/Z'. */
+        static u32 *wl;
+        int ext = wide_ext, Wl = (640 + 2 * ext) * n, ox = (ext + dst_x) * n;
+        wl = realloc(wl, (size_t)Wl * H * 4);
+        double f = W * 0.5, cx = W * 0.5 - 0.5, cy = H * 0.5 - 0.5, r2 = sqrt(0.5);
+        double hr = cy - f * ((s32)side_hr / 65536.0);
+        static int *col_u, *col_side; static double *col_iz; static int cols;
+        if (cols != Wl) {
+            col_u = realloc(col_u, Wl * sizeof *col_u); col_side = realloc(col_side, Wl * sizeof *col_side);
+            col_iz = realloc(col_iz, Wl * sizeof *col_iz); cols = Wl;
+        }
+        for (int lc = 0; lc < Wl; lc++) {
+            int fx = lc / n - ext;                        /* 640 frame column */
+            col_side[lc] = 0;
+            if (fx >= 0 && fx < 640) continue;            /* the game's picture there */
+            double X = (lc - ox - cx) / f, Xp, Zp;
+            if (X >= 0) { Xp = (X - 1) * r2; Zp = (X + 1) * r2; col_side[lc] = 2; }
+            else { Xp = (X + 1) * r2; Zp = (1 - X) * r2; col_side[lc] = 1; }
+            col_u[lc] = (int)floor(cx + f * Xp / Zp + 0.5);
+            col_iz[lc] = 1.0 / Zp;
+            if (col_u[lc] < 0 || col_u[lc] >= W) col_side[lc] = 0;
+        }
+        for (int y = 0; y < H; y++) {
+            u32 *o = wl + (size_t)y * Wl;
+            for (int lc = 0; lc < Wl; lc++) {
+                int u = lc - ox;
+                if (u >= 0 && u < W) { o[lc] = layer[(size_t)y * W + u]; continue; }
+                if (!col_side[lc]) { o[lc] = 0; continue; }
+                int v = (int)floor(hr - (hr - y) * col_iz[lc] + 0.5);
+                if (v < 0 || v >= H) { o[lc] = 0xff000000u; continue; }
+                o[lc] = argb[RD8((col_side[lc] == 1 ? HR_SIDE_L : HR_SIDE_R) + (u32)(v * W + col_u[lc]))];
+            }
+        }
+        hires_layer = (HiresLayer){ wl, Wl, H, -ext, dst_y, 640 + 2 * ext, base_h, 1 };
+    }
     static int shot_done;
     const char *hs = getenv(ENV("HRSHOT"));
     extern u32 win_time(void);
