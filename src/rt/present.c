@@ -643,10 +643,7 @@ static HMENU build_menu(void)
     AppendMenuW(help, MF_STRING, ID_CONTROLS, L"&Controls...");
     AppendMenuW(help, MF_STRING, ID_ABOUT, L"&About...");
     HMENU game = CreatePopupMenu();
-    AppendMenuW(game, MF_STRING, ID_WIDE, L"&Widescreen 3D in away missions");
-    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"In a window wider than 4:3, the 3D fills the whole window, the panels stay in their place");
-    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"(not with Aspect Ratio: Stretch to window)");
-    AppendMenuW(game, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(game, MF_STRING, ID_WIDE, L"&Widescreen");
     {
         HMENU fov = CreatePopupMenu();
         for (int k = 0; k < 4; k++) {
@@ -654,15 +651,9 @@ static HMENU build_menu(void)
             swprintf(t, 48, L"%d degrees%ls", 90 + 10 * k, k == 0 ? L"  (original)" : L"");
             AppendMenuW(fov, MF_STRING, ID_FOV + k, t);
         }
-        AppendMenuW(fov, MF_SEPARATOR, 0, NULL);
-        AppendMenuW(fov, MF_STRING | MF_GRAYED, 0, L"How wide the away missions' 3D view sees, side to side");
-        AppendMenuW(game, MF_POPUP, (UINT_PTR)fov, L"&Field of view in away missions");
+        AppendMenuW(game, MF_POPUP, (UINT_PTR)fov, L"&Field of view");
     }
-    AppendMenuW(game, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(game, MF_STRING, ID_MOUSELOOK, L"&Mouse look in away missions	Q");
-    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"The mouse turns and tilts the view, the cursor is the crosshair,");
-    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"left button uses the item in hand (fires), right button takes");
-    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"W/S walk, A/D step sideways; Q switches it off and on");
+    AppendMenuW(game, MF_STRING, ID_MOUSELOOK, L"&Mouse look	Q");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)video, L"&Video");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)game, L"&Game");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"Vie&w");
