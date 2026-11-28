@@ -24,6 +24,7 @@ int opt_moviecolor = 1;
 int opt_moviefull = 1;     /* movies fill the screen (only the picture, no letterbox) */
 int opt_wide = 0;           /* away missions: 3D in the pillarbox of a wide window */
 int opt_mouselook = 0;      /* away missions: mouse look (Q) */
+int opt_fov = 90;           /* away missions: horizontal field of view, degrees (90 = original) */
 int opt_render = 4;       /* internal resolution of the live 3D (1 = original) */   /* movies from the decoder in 24-bit colour instead of the game's 16-bit copy */
 static char ini_path[700];
 static HWND hwnd;
@@ -500,6 +501,8 @@ void settings_load(void)
     opt_render = ini_int("video", "RenderScale", 4, 1, 4);
     opt_mouselook = ini_int("video", "MouseLook", 0, 0, 1);
     opt_wide = ini_int("video", "Widescreen3D", 0, 0, 1);
+    opt_fov = ini_int("video", "Fov", 90, 90, 120);
+    if (getenv(ENV("FOV"))) opt_fov = atoi(getenv(ENV("FOV")));
     if (getenv(ENV("WIDE"))) opt_wide = atoi(getenv(ENV("WIDE"))) != 0;
     if (getenv(ENV("RENDER"))) opt_render = atoi(getenv(ENV("RENDER")));
     if (getenv(ENV("SCALE"))) opt_scale = atoi(getenv(ENV("SCALE"))) & 7;
@@ -530,12 +533,13 @@ static void settings_save(void)
     put("RenderScale", opt_render);
     put("MouseLook", opt_mouselook);
     put("Widescreen3D", opt_wide);
+    put("Fov", opt_fov);
 }
 
 /* ---------------- menu bar ---------------- */
 enum { ID_FILTER = 1000, ID_SHARP = 1010, ID_FXAA = 1020, ID_ASPECT = 1030, ID_WIN = 1040, ID_FULLSCREEN = 1050,
        ID_SHOWFPS = 1051, ID_CONTROLS = 1060, ID_ABOUT = 1061, ID_SCALE = 1070, ID_MOVIECOLOR = 1080, ID_RENDER = 1090, ID_MOVIEFULL = 1081,
-       ID_CLASSIC = 1100, ID_MOUSELOOK = 1101, ID_WIDE = 1102 };
+       ID_CLASSIC = 1100, ID_MOUSELOOK = 1101, ID_WIDE = 1102, ID_FOV = 1110 };
 static HMENU g_menu;
 static WINDOWPLACEMENT wpl = { sizeof wpl };
 
@@ -553,6 +557,7 @@ static void update_checks(void)
     CheckMenuItem(g_menu, ID_SHOWFPS, MF_BYCOMMAND | (opt_showfps ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_WIDE, MF_BYCOMMAND | (opt_wide ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_MOUSELOOK, MF_BYCOMMAND | (opt_mouselook ? MF_CHECKED : MF_UNCHECKED));
+    for (int k = 0; k < 4; k++) CheckMenuItem(g_menu, ID_FOV + k, MF_BYCOMMAND | (opt_fov == 90 + 10 * k ? MF_CHECKED : MF_UNCHECKED));
 }
 
 static HMENU build_menu(void)
@@ -612,6 +617,18 @@ static HMENU build_menu(void)
     AppendMenuW(game, MF_STRING, ID_WIDE, L"&Widescreen 3D in away missions");
     AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"In a window wider than 4:3, the 3D view goes on into the sides");
     AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"(needs Internal Resolution 2x or more and Aspect Ratio 4:3)");
+    AppendMenuW(game, MF_SEPARATOR, 0, NULL);
+    {
+        HMENU fov = CreatePopupMenu();
+        for (int k = 0; k < 4; k++) {
+            wchar_t t[48];
+            swprintf(t, 48, L"%d degrees%ls", 90 + 10 * k, k == 0 ? L"  (original)" : L"");
+            AppendMenuW(fov, MF_STRING, ID_FOV + k, t);
+        }
+        AppendMenuW(fov, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(fov, MF_STRING | MF_GRAYED, 0, L"How wide the away missions' 3D view sees, side to side");
+        AppendMenuW(game, MF_POPUP, (UINT_PTR)fov, L"&Field of view in away missions");
+    }
     AppendMenuW(game, MF_SEPARATOR, 0, NULL);
     AppendMenuW(game, MF_STRING, ID_MOUSELOOK, L"&Mouse look in away missions	Q");
     AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"The mouse turns and tilts the view, the cursor is the crosshair,");
@@ -686,6 +703,7 @@ int present_menu_command(int id)
     else if (id == ID_MOVIEFULL) opt_moviefull = !opt_moviefull;
     else if (id == ID_MOUSELOOK) opt_mouselook = !opt_mouselook;
     else if (id == ID_WIDE) opt_wide = !opt_wide;
+    else if (id >= ID_FOV && id < ID_FOV + 4) opt_fov = 90 + 10 * (id - ID_FOV);
     else if (id > ID_RENDER && id <= ID_RENDER + 4) opt_render = id - ID_RENDER;
     else if (id >= ID_SCALE && id <= ID_SCALE + 4) opt_scale = id - ID_SCALE;
     else if (id == ID_SHOWFPS) { opt_showfps = !opt_showfps; if (!opt_showfps) SetWindowTextA(hwnd, GAME_TITLE); }

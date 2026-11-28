@@ -43,6 +43,115 @@ static int want_n(void)
     return n;
 }
 
+/* ---- field of view (Game > Field of view) ----
+   DRE's setsize derives the projection from the screen size: the focal
+   length is half the width (90 degrees across).  The values it sets, with
+   f = focal in pixels, W x H the screen:
+     57d840 = f (16.16)          57bee0 = f (float)
+     57bec0 = 1/f (16.16)        57bed8 = (H/2)/f
+     575ec4 / 575ed4 = (W/2+0.5)/f, -(W/2-0.5)/f    right / left edge slopes
+     575ec8 / 575ecc = (H/2+0.5)/f, -(H/2-0.5)/f    top / bottom edge slopes
+   Another field of view is these values for another f, written before
+   every frame - plus the floor / ceiling polygons' clipper (4c2740), which
+   clips at fixed 45-degree planes (|x| <= w, |y| <= w): it is given the
+   vertices scaled to those planes and its output scaled back.  4b4e10
+   ("use") reads 57d840 as the screen centre - it gets the original. */
+static u32 proj_orig[8];          /* the values setsize made (90 degrees) */
+static const u32 proj_addr[8] = { 0x57d840u, 0x57bee0u, 0x57bec0u, 0x57bed8u, 0x575ec4u, 0x575ed4u, 0x575ec8u, 0x575eccu };
+static double proj_f, proj_t = 1.0;   /* this frame's focal length (pixels), tan(fov / 2) */
+static int proj_fov = 90;
+static void proj_apply(void)
+{
+    extern int opt_fov;
+    int fov = opt_fov < 90 ? 90 : opt_fov > 120 ? 120 : opt_fov;
+    double W = base_w * set_n, H = base_h * set_n;
+    if (!proj_orig[0]) return;
+    if (fov == 90) {
+        for (int i = 0; i < 8; i++) WR32(proj_addr[i], proj_orig[i]);
+        proj_f = W * 0.5; proj_t = 1.0;
+    } else {
+        double t = tan(fov * 3.14159265358979 / 360.0), f = W * 0.5 / t, w2 = W * 0.5, h2 = H * 0.5;
+        float ff = (float)f;
+        u32 fb;
+        memcpy(&fb, &ff, 4);
+        WR32(0x57d840u, (u32)(s32)(f * 65536.0 + 0.5));
+        WR32(0x57bee0u, fb);
+        WR32(0x57bec0u, (u32)(s32)(65536.0 / f + 0.5));
+        WR32(0x57bed8u, (u32)(s32)(h2 / f * 65536.0 + 0.5));
+        WR32(0x575ec4u, (u32)(s32)((w2 + 0.5) / f * 65536.0));
+        WR32(0x575ed4u, (u32)(s32)(-(w2 - 0.5) / f * 65536.0));
+        WR32(0x575ec8u, (u32)(s32)((h2 + 0.5) / f * 65536.0));
+        WR32(0x575eccu, (u32)(s32)(-(h2 - 0.5) / f * 65536.0));
+        proj_f = f; proj_t = t;
+    }
+    if (fov != proj_fov) { proj_fov = fov; rt_log("dre: field of view %d degrees\n", fov); }
+}
+
+/* 4c2740 (fastcall in, count; out): clip a polygon of [x, y, z, w] vertices */
+void N_dre_clip(void)
+{
+    void (*orig)(void) = rt_wrap_orig("N_dre_clip", NULL);
+    u32 in = cpu.r[R_ECX], cnt = cpu.r[R_EDX], out = ARG(0);
+    if (proj_t == 1.0 || cnt > 64) { orig(); return; }
+    s32 save[64][2];
+    double k = 1.0 / proj_t;
+    for (u32 i = 0; i < cnt; i++) {
+        u32 v = in + i * 16;
+        save[i][0] = (s32)RD32(v); save[i][1] = (s32)RD32(v + 4);
+        WR32(v, (u32)(s32)floor(save[i][0] * k + 0.5));
+        WR32(v + 4, (u32)(s32)floor(save[i][1] * k + 0.5));
+    }
+    orig();
+    s32 n = (s32)cpu.r[R_EAX];
+    for (s32 i = 0; i < n && i < 128; i++) {
+        u32 v = out + (u32)i * 16;
+        WR32(v, (u32)(s32)floor((s32)RD32(v) * proj_t + 0.5));
+        WR32(v + 4, (u32)(s32)floor((s32)RD32(v + 4) * proj_t + 0.5));
+    }
+    for (u32 i = 0; i < cnt; i++) { WR32(in + i * 16, (u32)save[i][0]); WR32(in + i * 16 + 4, (u32)save[i][1]); }
+}
+
+/* The walls are clipped the same way, inline in 4c7d00: it tests the
+   view-space vertices (a588, [x, y, z, w] each, a580 of them) against
+   |x| <= w and keeps the wall records (575f00, 0x7c each) with their
+   clipped ends' x at +0x5c / +0x6c; 4c8f80(count, records) then projects
+   them.  So 4c7d00 sees the vertices' x scaled to the 45-degree planes, and
+   4c8f80 gets them and the records' ends scaled back. */
+static int walls_scaled;
+static void walls_vertices(double k)
+{
+    u32 v = RD32(0x57a588u);
+    s32 cnt = (s32)RD32(0x57a580u);
+    for (s32 i = 0; v && i < cnt; i++, v += 16) WR32(v, (u32)(s32)floor((s32)RD32(v) * k + 0.5));
+}
+
+/* 4c7d00: build the wall list */
+void N_dre_walls(void)
+{
+    void (*orig)(void) = rt_wrap_orig("N_dre_walls", NULL);
+    if (proj_t == 1.0) { orig(); return; }
+    walls_vertices(1.0 / proj_t);
+    walls_scaled = 1;
+    orig();
+    if (walls_scaled) { walls_vertices(proj_t); walls_scaled = 0; }   /* 4c8f80 not reached */
+}
+
+/* 4c8f80 (fastcall count, records): project the walls */
+void N_dre_wallproj(void)
+{
+    if (walls_scaled) {
+        walls_scaled = 0;
+        walls_vertices(proj_t);
+        s32 cnt = (s32)cpu.r[R_ECX];
+        u32 r = cpu.r[R_EDX];
+        for (s32 i = 0; i < cnt; i++, r += 0x7c) {
+            WR32(r + 0x5c, (u32)(s32)floor((s32)RD32(r + 0x5c) * proj_t + 0.5));
+            WR32(r + 0x6c, (u32)(s32)floor((s32)RD32(r + 0x6c) * proj_t + 0.5));
+        }
+    }
+    rt_wrap_orig("N_dre_wallproj", NULL)();
+}
+
 /* 4b58a0(width, height, flip): DRE screen size */
 void N_dre_setsize(void)
 {
@@ -60,6 +169,8 @@ void N_dre_setsize(void)
         WR32(sp + 8, (u32)(base_h * n));
     }
     orig();
+    for (int i = 0; i < 8; i++) proj_orig[i] = RD32(proj_addr[i]);
+    proj_fov = 90; proj_t = 1.0; proj_f = base_w * set_n * 0.5;
 }
 
 /* 4b5a90(buffer, pitch): render a frame */
@@ -81,6 +192,7 @@ void N_dre_render(void)
         }
     }
     dre_last_ms = now_ms();
+    proj_apply();
     if (n < 2) { frame_n = 1; orig(); return; }
     int W = base_w * n, H = base_h * n;
     VirtualAlloc(MEM + HR_BUF, (size_t)W * H + 0x10000, MEM_COMMIT, PAGE_READWRITE);
@@ -164,7 +276,10 @@ void N_dre_use(void)
         rt_log("dre use: n %d pick %d,%d depth %08x near %08x cx %08x cy %08x k %08x pos %08x %08x %08x item %08x\n", set_n,
                (s32)RD32(0x579fd0), (s32)RD32(0x579fd4), RD32(0x579fc4), RD32(0x57d998), RD32(0x57d840), RD32(0x57aeb0),
                RD32(0x57bec0), RD32(0x57d9b8), RD32(0x57d9c0), RD32(0x57d9c4), RD32(0x57d960));
+    u32 f = RD32(0x57d840);
+    if (proj_orig[0]) WR32(0x57d840, proj_orig[0]);
     rt_wrap_orig("N_dre_use", NULL)();
+    WR32(0x57d840, f);
 }
 
 /* ddraw.c: every blit.  The DRE picture goes to an offscreen composite
@@ -237,7 +352,7 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
         static u32 *wl;
         int ext = wide_ext, Wl = (640 + 2 * ext) * n, ox = (ext + dst_x) * n;
         wl = realloc(wl, (size_t)Wl * H * 4);
-        double f = W * 0.5, cx = W * 0.5 - 0.5, cy = H * 0.5 - 0.5, r2 = sqrt(0.5);
+        double f = proj_f > 0 ? proj_f : W * 0.5, cx = W * 0.5 - 0.5, cy = H * 0.5 - 0.5, r2 = sqrt(0.5);
         double hr = cy - f * ((s32)side_hr / 65536.0);
         static int *col_u, *col_side; static double *col_iz; static int cols;
         if (cols != Wl) {
