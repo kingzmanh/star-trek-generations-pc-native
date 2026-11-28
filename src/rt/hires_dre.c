@@ -41,6 +41,7 @@ static int dst_pitch, dst_x, dst_y;
 
 static int eng_w, eng_h;            /* the screen DRE is set to now (N x) */
 static int view_x0;                 /* the view's first column in that picture */
+static u32 frame_seq, reach_seq;   /* this frame's number; the frame the arm was caught in */
 static int view_y0;                 /* compact HUD: its first row (the horizon in the screen's middle) */
 static int wide_ext;                /* widescreen: 640-frame pixels beyond each side, 0 = off */
 
@@ -358,6 +359,7 @@ void N_dre_render(void)
     for (int y = 0; y < base_h; y++) memcpy(lo_copy + y * base_w, MEM + lo_buf + (u32)y * lo_pitch, base_w);
     frame_ms = now_ms();
     dst_mem = 0;
+    frame_seq++;
 }
 
 /* 4bc740 (fastcall x, y): the screen point DRE picks / aims at (phaser
@@ -387,16 +389,27 @@ static u8 *wc_idx, *wc_msk;
 static int wc_x0, wc_y0, wc_w, wc_h;
 static u32 wc_ms;
 static unsigned long long wc_hash;
+/* 40d1f4: the surface's animation draw - from 432071 (ra 432077) it is the
+   hand reaching out (a take); it draws through 40a556, caught as the weapon */
+static int reach_drawing;
+void N_dre_anim(void)
+{
+    int r = RD32(cpu.r[R_ESP]) == 0x432077u;
+    reach_drawing += r;
+    rt_wrap_orig("N_dre_anim", NULL)();
+    reach_drawing -= r;
+}
 void N_dre_weapon(void)
 {
     void (*orig)(void) = rt_wrap_orig("N_dre_weapon", NULL);
-    if (RD32(cpu.r[R_ESP]) != 0x430d8cu) { orig(); return; }
+    if (RD32(cpu.r[R_ESP]) != 0x430d8cu && !reach_drawing) { orig(); return; }
     int present_hud_mode(void);
     int lift = wide_ext > 0 && present_hud_mode() == 2 ? WPN_LIFT : 0;
     if (lift) WR32(cpu.r[R_ESP] + 8, ARG(1) - lift);
     wpn_x = (s32)ARG(0); wpn_y = (s32)ARG(1); wpn_ms = now_ms();
     { static int c; if (dre_hires_debug && c++ < 3) rt_log("weapon draw: lift %d lo_buf %08x base %dx%d ext %d\n", lift, lo_buf, base_w, base_h, wide_ext); }
     if (!lift || !lo_buf || !base_w || !base_h) { orig(); return; }
+    if (!reach_drawing && reach_seq == frame_seq) { RET(cpu.r[R_EAX], 7); return; }   /* the arm is out this frame: no weapon */
     u32 a[7], ths = cpu.r[R_ECX];
     for (int i = 0; i < 7; i++) a[i] = ARG(i);
     int bw = base_w, bh = base_h;
@@ -448,6 +461,7 @@ void N_dre_weapon(void)
         hsh = (hsh ^ (unsigned)wc_h) * 1099511628211ull;
         wc_hash = hsh;
         wc_ms = now_ms();
+        if (reach_drawing) reach_seq = frame_seq;
     }
     cpu.r[R_ECX] = ths;
     RET(cpu.r[R_EAX], 7);

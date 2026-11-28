@@ -162,7 +162,8 @@ static void script_init(void)
         c += used;
         int kind = 1;
         if (c[0] == ',' && c[1] == 'r') { kind = 2; c += 2; }   /* "x,y,ms,r": right button */
-        else if (c[0] == ',' && (c[1] == 'h' || c[1] == 'g')) { kind = c[1] == 'h' ? 3 : 4; c += 2; }   /* through the window: left / right */
+        else if (c[0] == ',' && (c[1] == 'h' || c[1] == 'g')) { kind = c[1] == 'h' ? 3 : 4; c += 2; }
+        else if (c[0] == ',' && (c[1] == 'w' || c[1] == 'v')) { kind = c[1] == 'w' ? 5 : 6; c += 2; }   /* wheel up / down */   /* through the window: left / right */
         evs[nev++] = (Ev){ ms, kind, x, y, 150, 0 };
         if (*c == ';') c++;
     }
@@ -216,6 +217,10 @@ static void script_poll(void)
             dest_rect(cr.right, cr.bottom, &x, &y, &w, &h);
             LPARAM lp = MAKELPARAM(x + (int)e->a * w / 640, y + (int)e->b * h / 480);
             int r = e->kind == 4;
+            if (e->kind >= 5) {
+                if (!e->done && t >= e->at) { e->done = 2; SendMessageA(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, e->kind == 5 ? 120 : -120), lp); }
+                continue;
+            }
             if (!e->done && t >= e->at) { e->done = 1; SendMessageA(hwnd, WM_MOUSEMOVE, 0, lp); }
             else if (e->done == 1 && t >= e->at + 300) { e->done = 3; SendMessageA(hwnd, r ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, r ? MK_RBUTTON : MK_LBUTTON, lp); }
             else if (e->done == 3 && t >= e->at + 300 + e->hold) { e->done = 2; SendMessageA(hwnd, r ? WM_RBUTTONUP : WM_LBUTTONUP, 0, lp); }
@@ -350,9 +355,11 @@ static void save_shot(u32 t)
 }
 
 static int frames;
+static void power_track(void);
 static void frame_done(void)
 {
     have_frame = 1;
+    power_track();
     frames++;
     u32 t = now_ms() - t0;
     while (shot_next < nshots && t >= shots[shot_next]) { save_shot(shots[shot_next]); shot_next++; }
@@ -504,6 +511,42 @@ static int map_mouse(LPARAM lp, u32 *out)
     return mx >= x && mx < x + w && my >= y && my < y + h;
 }
 
+/* the mouse wheel steps the away missions' power: the marker (a white
+   triangle over the power bar, rows 256..259, it blinks) is followed in
+   every frame it shows in, then the bar is clicked one segment (11 pixels)
+   to its side */
+static int force_cur_x, force_cur_y;
+static u32 force_cur_until;
+static int power_marker = -1;
+static u32 power_marker_ms;
+static void power_track(void)
+{
+    if (!frame || fw != 640 || fh < 300 || !dre_active()) return;
+    int sx = 0, n = 0;
+    for (int y = 256; y <= 259; y++)
+        for (int x = 240; x < 434; x++) {
+            u32 c = frame[y * fw + x];
+            if (((c >> 16) & 255) > 200 && ((c >> 8) & 255) > 200 && (c & 255) > 200) { sx += x; n++; }
+        }
+    if (n >= 4 && now_ms() >= power_marker_ms) power_marker = sx / n;
+}
+static void power_step(int dir)
+{
+    if (power_marker < 0) { rt_log("power: marker not seen yet\n"); return; }
+    int tx = power_marker + dir * 11;
+    if (tx < 253) tx = 253;
+    if (tx > 426) tx = 426;
+    int ty = 270;
+    force_cur_x = tx; force_cur_y = ty; force_cur_until = now_ms() + 400;
+    di_motion((u32)tx | ((u32)ty << 16));
+    wm_mouse(WM_MOUSEMOVE, 0, tx, ty);
+    wm_mouse(WM_LBUTTONDOWN, 1, tx, ty);
+    wm_mouse(WM_LBUTTONUP, 0, tx, ty);
+    rt_log("power: marker at %d, clicked %d\n", power_marker, tx);
+    power_marker = tx;                    /* where it goes - quick steps stack up */
+    power_marker_ms = now_ms() + 300;     /* until the game has drawn it there */
+}
+
 static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     u32 glp;
@@ -553,7 +596,9 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_KEYUP:
         if (wp == VK_F1 || wp == VK_F3 || (wp == 'Q' && dre_active())) return 0;
         wasd_map(&wp, &lp, 0); keys[wp & 0xff] = 0; dik_event(lp, 0); wm_key(WM_KEYUP, (u32)wp, (u32)lp); return 0;
-    case WM_MOUSEWHEEL: di_mouse_wheel((short)HIWORD(wp)); return 0;
+    case WM_MOUSEWHEEL:
+        if (dre_active()) { power_step((short)HIWORD(wp) > 0 ? 1 : -1); return 0; }   /* the game has no use for it */
+        di_mouse_wheel((short)HIWORD(wp)); return 0;
     case WM_CHAR: if (wasd_held || ((wp == 'q' || wp == 'Q') && dre_active())) return 0; wm_key(WM_CHAR, (u32)wp, (u32)lp); return 0;
     case WM_MOUSEMOVE:
         if (look_state) {   /* mouse look: the motion turns the view, the pointer stays on the centre */
@@ -897,6 +942,11 @@ void api_GetCursorPos(void)
 {
     int x, y;
     wm_get_cursor(&x, &y);
+    if (now_ms() < force_cur_until) {   /* a click of ours on a panel (power_step) */
+        x = force_cur_x; y = force_cur_y;
+        WR32(ARG(0), x); WR32(ARG(0) + 4, y);
+        RET(1, 1);
+    }
     /* mouse look: the pointer is the crosshair on the view's centre - the
        away mission picks the crosshair or the arrow from this position */
     if (look_state) { x = 320; y = 126; }

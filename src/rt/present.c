@@ -755,14 +755,20 @@ int present_compact_hit(int mx, int my, int *gx, int *gy)
         *gy = 252 + (my - r.y0) * 208 / (r.y1 - r.y0);
         return 1;
     }
+    r = cl.pwr;    /* the power bar: set the power as on the game's own panel */
+    if (mx >= r.x0 && mx < r.x1 && my >= r.y0 && my < r.y1) {
+        *gx = 218 + (mx - r.x0) * 214 / (r.x1 - r.x0);
+        *gy = 253 + (my - r.y0) * 45 / (r.y1 - r.y0);
+        return 3;
+    }
     r = cl.comm;   /* the viewscreen takes clicks too: looting (a body's things) goes through it */
     if (cl.comm_on && mx >= r.x0 && mx < r.x1 && my >= r.y0 && my < r.y1) {
         *gx = 214 + (mx - r.x0) * 220 / (r.x1 - r.x0);
         *gy = 302 + (my - r.y0) * 158 / (r.y1 - r.y0);
         return 3;
     }
-    Rect pieces[2] = { cl.off, cl.pwr };
-    for (int i = 0; i < 2; i++) {
+    Rect pieces[1] = { cl.off };
+    for (int i = 0; i < 1; i++) {
         Rect q = pieces[i];
         int e = 24;
         if (mx >= q.x0 - e && mx < q.x1 + e && my >= q.y0 - e && my < q.y1 + e) return 2;
@@ -1103,6 +1109,7 @@ static const char *controls_text =
     "F1 (Video menu): widescreen on / off in the away missions.  Video > Panels: in the middle or split to the sides.\n"
     "F3: the compact HUD on / off (widescreen): the weapon at the bottom, small panels; Tab: inventory\n"
     "and viewscreen (looting: click the things in the viewscreen), Tab again closes them.\n"
+    "Mouse wheel (away missions): the power up / down (or click the power bar).\n"
     "Esc: skip a movie / open the game's Options menu (save, load, quit).\n\n"
     "Alt+Enter: fullscreen / window.\n"
     "The menu bar (Video, Game, View, Help) is shown in window mode.";
