@@ -662,14 +662,14 @@ static void draw_weapon(UINT cw, UINT ch, int dy, int dh)
     scale2x(s2, w1 * 2, h1 * 2, s4);
     if (!tex_upload(&wpn_tex, &wpn_tw, &wpn_th, w1 * 4, h1 * 4, s4, w1 * 4)) return;
     }
-    float ws = s * 1.9f;
+    float ws = s * 1.425f;   /* 3/4 of the size it had */
     float w = dre_weapon.w * ws, h = dre_weapon.h * ws;
     float off = (dre_weapon.x + dre_weapon.w * 0.5f) - dre_weapon.view_w * 0.5f;
     float A = 13 * s;
     float cx = cw * 0.5f + off * s * 1.3f + cosf(phase) * A * amp + sway;
     /* the game's own cut-off line (the view's bottom before the lift) goes
        REVEAL rows below the screen's bottom: that much more of the gun shows */
-    const float REVEAL = 30;
+    const float REVEAL = 45;
     float cut = (float)(dre_weapon.view_h - dre_weapon.lift);
     float top = (float)(dy + dh) + (dre_weapon.y - cut - REVEAL) * ws;
     if (top + h < dy + dh + 2 * s) top = dy + dh + 2 * s - h;   /* never its own bottom edge on screen */
@@ -710,6 +710,14 @@ static void draw_compact(UINT cw, UINT ch, int dx, int dy, int dw, int dh, UINT 
     cl.inv = (Rect){ (int)cw - m - fc - (int)(206 * s), dy + (dh - (int)(208 * s)) / 2, (int)cw - m - fc, dy + (dh - (int)(208 * s)) / 2 + (int)(208 * s) };
     cl.comm_on = comm_on;
     cl.valid = 1;
+    {
+        static int logged;
+        if (!logged && getenv(ENV("DREDEBUG"))) {
+            logged = 1;
+            rt_log("compact: window %ux%u frame %d,%d %dx%d officer %d,%d-%d,%d power %d,%d-%d,%d\n", cw, ch, dx, dy, dw, dh,
+                   cl.off.x0, cl.off.y0, cl.off.x1, cl.off.y1, cl.pwr.x0, cl.pwr.y0, cl.pwr.x1, cl.pwr.y1);
+        }
+    }
     /* the weapon first: the HUD goes over it */
     draw_weapon(cw, ch, dy, dh);
     /* the frames (an overlay, redrawn when something about it changes) */
@@ -754,6 +762,12 @@ int present_compact_hit(int mx, int my, int *gx, int *gy)
         *gx = 434 + (mx - r.x0) * 206 / (r.x1 - r.x0);
         *gy = 252 + (my - r.y0) * 208 / (r.y1 - r.y0);
         return 1;
+    }
+    r = cl.off;    /* the officer panel: its buttons work as on the game's own panel */
+    if (mx >= r.x0 && mx < r.x1 && my >= r.y0 && my < r.y1) {
+        *gx = (mx - r.x0) * 207 / (r.x1 - r.x0);
+        *gy = 252 + (my - r.y0) * 208 / (r.y1 - r.y0);
+        return 3;
     }
     r = cl.pwr;    /* the power bar: set the power as on the game's own panel */
     if (mx >= r.x0 && mx < r.x1 && my >= r.y0 && my < r.y1) {
