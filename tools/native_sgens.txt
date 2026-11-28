@@ -17,3 +17,5 @@
 4d1620 N_res_error wrap
 4271ce N_slider_draw wrap
 494d18 N_sp_frame wrap
+4622c6 N_brief_ready wrap
+43ad04 N_player_update wrap

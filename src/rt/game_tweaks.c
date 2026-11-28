@@ -6,6 +6,7 @@
  * that wait ends it (the music is cut), and the wait's length is logged. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <string.h>
 #include "rt.h"
 
 extern u32 win_input_count;   /* window.c: key presses and clicks so far */
@@ -49,6 +50,65 @@ void N_slider_draw(void)
         rt_log("\n");
     }
     rt_wrap_orig("N_slider_draw", NULL)();
+}
+
+/* 4622c6 (fastcall): a briefing's PROCEED becomes live (enabled, flashing) */
+void N_brief_ready(void)
+{
+    rt_log("briefing: PROCEED live\n");
+    rt_wrap_orig("N_brief_ready", NULL)();
+}
+
+/* Away missions: the player's forward and sideways speed ramp up / down by
+ * accel * frame_ms / 100 per frame (43ad04), in whole numbers - the
+ * remainder is dropped every frame.  At 1997 frame rates (60-70 ms) that
+ * lost a little; at today's 20 ms it loses most of it, and crouched (half
+ * the acceleration) the speed barely grows at all - so the crouch-run and
+ * jump through the orifice on Antilios never gets the speed it needs.
+ * tools/subst_sgens.txt makes the four divisions call this: the remainder is
+ * carried to the next frame, so the ramp is the same at any frame rate. */
+u32 rt_ramp_div(u32 *eax, int which)
+{
+    static u32 carry[4];
+    static int old = -1;
+    if (old < 0) old = getenv(ENV("RAMPOLD")) != NULL;   /* test: the original truncation */
+    if (old) return 100u;
+    u32 v = *eax + carry[which & 3];
+    carry[which & 3] = v % 100u;
+    *eax = v - carry[which & 3];
+    return 100u;
+}
+
+/* 43ad04 (fastcall): the away-mission player's controls, once a frame -
+   STG_DREDEBUG logs the forward / sideways speed */
+void N_player_update(void)
+{
+    u32 p = cpu.r[R_ECX];
+    rt_wrap_orig("N_player_update", NULL)();
+    {   /* mouse look (window.c): the motion since the last frame turns (4b6790,
+           heading += angle) and tilts (4b67a0, pitch -= angle) the view; the
+           game's cursor stays on the centre of the view as the crosshair */
+        int mouselook_on(void);
+        extern int look_dx, look_dy;
+        if (mouselook_on()) {
+            int dx = look_dx, dy = look_dy;
+            look_dx = look_dy = 0;
+            u32 regs[8];
+            memcpy(regs, cpu.r, sizeof regs);
+            if (dx) guest_call(0x4b6790u, 1, (u32)(s32)(-dx * 24));
+            if (dy) guest_call(0x4b67a0u, 1, (u32)(s32)(-dy * 24));   /* mouse down = look down */
+            memcpy(cpu.r, regs, sizeof regs);
+            WR32(GAME_MOUSE_XY, 320);
+            WR32(GAME_MOUSE_XY + 4, 126);
+        }
+    }
+    extern int dre_hires_debug;
+    static u32 last;
+    if (dre_hires_debug && now_ms() - last >= 200) {
+        last = now_ms();
+        rt_log("player: speed %d side %d mode %d dt %u heading %04x pitch %d cursor %d,%d\n", (s32)RD32(p + 0xf8), (s32)RD32(p + 0x100),
+               (s32)RD32(p + 0x148), RD32(0x546d68), RD16(0x57d9c8), (s32)RD32(0x57d9d4), (s32)RD32(GAME_MOUSE_XY), (s32)RD32(GAME_MOUSE_XY + 4));
+    }
 }
 
 /* 4d6b16(sound): is it still playing? */

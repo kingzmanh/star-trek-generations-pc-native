@@ -1,3 +1,8 @@
 # <insn addr> <constant> <C expression>: the constant becomes a runtime value
 # DRE: per-sector column array, 1024 entries in the original - room for the N x width
 4bf4b2 0x1000 0x1000u + RD32(0x57beccu) * 4u
+# away missions: speed ramps (forward accel / decel, sideways accel / decel) carry the remainder of / 100
+43ba0f 0x64 rt_ramp_div(&eax, 0)
+43ba98 0x64 rt_ramp_div(&eax, 1)
+43bc5e 0x64 rt_ramp_div(&eax, 2)
+43bce1 0x64 rt_ramp_div(&eax, 3)

@@ -21,7 +21,9 @@ int opt_fullscreen = 1, opt_filter = 2, opt_sharpen = 1, opt_fxaa = 0, opt_aspec
    picture to the window.  The game's art is 640x480: no extra detail. */
 int opt_scale = 0;
 int opt_moviecolor = 1;
-int opt_moviefull = 1;    /* movies fill the screen (only the picture, no letterbox) */
+int opt_moviefull = 1;     /* movies fill the screen (only the picture, no letterbox) */
+int opt_mouselook = 0;      /* away missions: mouse look (Q) */
+int opt_classic_away = 0;  /* away missions at 1997 speed (about 20 fps): timing-tuned spots like the Antilios jump */
 int opt_render = 4;       /* internal resolution of the live 3D (1 = original) */   /* movies from the decoder in 24-bit colour instead of the game's 16-bit copy */
 static char ini_path[700];
 static HWND hwnd;
@@ -481,6 +483,9 @@ void settings_load(void)
     opt_moviecolor = ini_int("video", "MovieColor", 1, 0, 1);
     opt_moviefull = ini_int("video", "MovieFill", 1, 0, 1);
     opt_render = ini_int("video", "RenderScale", 4, 1, 4);
+    opt_classic_away = ini_int("video", "ClassicAway", 0, 0, 1);
+    opt_mouselook = ini_int("video", "MouseLook", 0, 0, 1);
+    if (getenv(ENV("CLASSIC"))) opt_classic_away = atoi(getenv(ENV("CLASSIC"))) != 0;
     if (getenv(ENV("RENDER"))) opt_render = atoi(getenv(ENV("RENDER")));
     if (getenv(ENV("SCALE"))) opt_scale = atoi(getenv(ENV("SCALE"))) & 7;
     if (opt_scale > 4) opt_scale = 4;
@@ -508,11 +513,14 @@ static void settings_save(void)
     put("MovieColor", opt_moviecolor);
     put("MovieFill", opt_moviefull);
     put("RenderScale", opt_render);
+    put("ClassicAway", opt_classic_away);
+    put("MouseLook", opt_mouselook);
 }
 
 /* ---------------- menu bar ---------------- */
 enum { ID_FILTER = 1000, ID_SHARP = 1010, ID_FXAA = 1020, ID_ASPECT = 1030, ID_WIN = 1040, ID_FULLSCREEN = 1050,
-       ID_SHOWFPS = 1051, ID_CONTROLS = 1060, ID_ABOUT = 1061, ID_SCALE = 1070, ID_MOVIECOLOR = 1080, ID_RENDER = 1090, ID_MOVIEFULL = 1081 };
+       ID_SHOWFPS = 1051, ID_CONTROLS = 1060, ID_ABOUT = 1061, ID_SCALE = 1070, ID_MOVIECOLOR = 1080, ID_RENDER = 1090, ID_MOVIEFULL = 1081,
+       ID_CLASSIC = 1100, ID_MOUSELOOK = 1101 };
 static HMENU g_menu;
 static WINDOWPLACEMENT wpl = { sizeof wpl };
 
@@ -528,6 +536,8 @@ static void update_checks(void)
     CheckMenuRadioItem(g_menu, ID_RENDER + 1, ID_RENDER + 4, ID_RENDER + opt_render, MF_BYCOMMAND);
     CheckMenuItem(g_menu, ID_FULLSCREEN, MF_BYCOMMAND | (opt_fullscreen ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_SHOWFPS, MF_BYCOMMAND | (opt_showfps ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_menu, ID_MOUSELOOK, MF_BYCOMMAND | (opt_mouselook ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_menu, ID_CLASSIC, MF_BYCOMMAND | (opt_classic_away ? MF_CHECKED : MF_UNCHECKED));
 }
 
 static HMENU build_menu(void)
@@ -583,7 +593,16 @@ static HMENU build_menu(void)
     AppendMenuW(view, MF_STRING, ID_SHOWFPS, L"Show FPS in title");
     AppendMenuW(help, MF_STRING, ID_CONTROLS, L"&Controls...");
     AppendMenuW(help, MF_STRING, ID_ABOUT, L"&About...");
+    HMENU game = CreatePopupMenu();
+    AppendMenuW(game, MF_STRING, ID_MOUSELOOK, L"&Mouse look in away missions	Q");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"The mouse turns and tilts the view, the cursor is the crosshair,");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"W/S walk, A/D step sideways; Q switches it off and on");
+    AppendMenuW(game, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(game, MF_STRING, ID_CLASSIC, L"Away missions at &1997 speed  (about 20 fps)");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"Some spots were tuned on 1997 PCs - turn this on if a jump");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"or climb will not work (the orifice on Antilios), then off again");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)video, L"&Video");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)game, L"&Game");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"Vie&w");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)help, L"&Help");
     return bar;
@@ -633,6 +652,14 @@ static const char *about_text =
     "emulation, no registry entries, no disc swapping.\n\n"
     "Star Trek Generations (c) 1997 MicroProse / Paramount Pictures.";
 
+/* window.c: Q in an away mission */
+void present_toggle_mouselook(void)
+{
+    opt_mouselook = !opt_mouselook;
+    settings_save();
+    update_checks();
+}
+
 /* returns 1 if the command was ours */
 int present_menu_command(int id)
 {
@@ -642,6 +669,8 @@ int present_menu_command(int id)
     else if (id == ID_FXAA) opt_fxaa = !opt_fxaa;
     else if (id == ID_MOVIECOLOR) opt_moviecolor = !opt_moviecolor;
     else if (id == ID_MOVIEFULL) opt_moviefull = !opt_moviefull;
+    else if (id == ID_CLASSIC) opt_classic_away = !opt_classic_away;
+    else if (id == ID_MOUSELOOK) opt_mouselook = !opt_mouselook;
     else if (id > ID_RENDER && id <= ID_RENDER + 4) opt_render = id - ID_RENDER;
     else if (id >= ID_SCALE && id <= ID_SCALE + 4) opt_scale = id - ID_SCALE;
     else if (id == ID_SHOWFPS) { opt_showfps = !opt_showfps; if (!opt_showfps) SetWindowTextA(hwnd, GAME_TITLE); }

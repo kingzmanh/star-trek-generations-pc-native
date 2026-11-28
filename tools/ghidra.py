@@ -6,7 +6,7 @@ import os, shutil, subprocess, sys
 
 GHIDRA = os.environ.get('GHIDRA', r'C:\Users\Msi\Tools\ghidra_12.1.4_PUBLIC')
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BINS = {'sgens': 'sgens.exe'}
+BINS = {'sgens': 'sgens.exe', 'sgensde': 'sgens_de.exe'}
 
 
 def run(tag):

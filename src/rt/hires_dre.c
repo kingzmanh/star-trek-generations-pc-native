@@ -62,6 +62,17 @@ void N_dre_render(void)
 {
     void (*orig)(void) = rt_wrap_orig("N_dre_render", NULL);
     int n = set_n;
+    {   /* Game > Away missions at 1997 speed: frames 50 ms apart, so the
+           game's per-frame steps are as big as on a 1997 PC */
+        extern int opt_classic_away;
+        static LARGE_INTEGER fq, next;
+        if (opt_classic_away) {
+            if (!fq.QuadPart) QueryPerformanceFrequency(&fq);
+            if (next.QuadPart) thr_wait_qpc(next.QuadPart);
+            QueryPerformanceCounter(&next);
+            next.QuadPart += fq.QuadPart / 20;
+        } else next.QuadPart = 0;
+    }
     lo_buf = ARG(0);
     lo_pitch = ARG(1);
     if (dre_hires_debug) {   /* game time (546d68 = this frame's step, ms) vs real time */

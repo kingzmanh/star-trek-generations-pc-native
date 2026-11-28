@@ -38,22 +38,47 @@ static void di_motion(u32 glp)
     last_gx = gx; last_gy = gy;
 }
 
-/* away missions: W A S D move like the arrow keys (forward, turn left, back,
-   turn right).  Only while the away-mission 3D runs - elsewhere letters stay
-   letters (save names).  A key keeps the meaning it had when pressed. */
+/* ---------------- mouse look (Game menu, Q in away missions) ----------------
+   The game turns only when its cursor reaches the edge of the view.  With
+   mouse look on, the real pointer is held in the middle of the window and
+   its motion turns and tilts the view directly (game_tweaks.c applies it
+   once a frame through the game's own turn / look functions); the game's
+   cursor stays on the centre of the view, as a crosshair for firing and
+   using.  Off again: the cursor comes back in the middle of the lower screen. */
 int dre_active(void);
-static u8 wasd_down[256];
+extern int opt_mouselook;
+int look_dx, look_dy;            /* host pixels of motion not applied yet */
+static int look_state;           /* the lock as it is set up now */
+static int hidden;
+static int in_menu_flag(void);
+int mouselook_on(void) { return opt_mouselook && dre_active() && !in_menu_flag(); }
+static void mouselook_update(void);
+static POINT look_centre(void);
+
+/* away missions: W A S D move like the arrow keys (forward, turn left, back,
+   turn right) - with mouse look, A and D step sideways (the game's numpad
+   / and * strafe keys).  Only while the away-mission 3D runs - elsewhere
+   letters stay letters (save names).  A key keeps the meaning it had when
+   pressed. */
+static u8 wasd_down[256], wasd_to[256], wasd_sc[256];
 static int wasd_held;
 static void wasd_map(WPARAM *wp, LPARAM *lp, int down)
 {
-    static const struct { u8 vk, to, sc; } m[] = { {'W', VK_UP, 0x48}, {'A', VK_LEFT, 0x4b}, {'S', VK_DOWN, 0x50}, {'D', VK_RIGHT, 0x4d} };
+    static const struct { u8 vk, to, sc, look_to, look_sc; } m[] = {
+        {'W', VK_UP, 0x48, VK_UP, 0x48}, {'A', VK_LEFT, 0x4b, VK_DIVIDE, 0x35},
+        {'S', VK_DOWN, 0x50, VK_DOWN, 0x50}, {'D', VK_RIGHT, 0x4d, VK_MULTIPLY, 0x37} };
     for (int i = 0; i < 4; i++) {
         if (*wp != m[i].vk) continue;
-        if (down && !wasd_down[m[i].vk] && dre_active()) { wasd_down[m[i].vk] = 1; wasd_held++; }
+        if (down && !wasd_down[m[i].vk] && dre_active()) {
+            int look = mouselook_on();
+            wasd_down[m[i].vk] = 1; wasd_held++;
+            wasd_to[m[i].vk] = look ? m[i].look_to : m[i].to;
+            wasd_sc[m[i].vk] = look ? m[i].look_sc : m[i].sc;
+        }
         if (!wasd_down[m[i].vk]) return;
         if (!down) { wasd_down[m[i].vk] = 0; if (wasd_held) wasd_held--; }
-        *wp = m[i].to;
-        *lp = (*lp & ~(LPARAM)0x01ff0000) | ((LPARAM)m[i].sc << 16) | (1 << 24);
+        *wp = wasd_to[m[i].vk];
+        *lp = (*lp & ~(LPARAM)0x01ff0000) | ((LPARAM)wasd_sc[m[i].vk] << 16) | (1 << 24);
         return;
     }
 }
@@ -179,6 +204,30 @@ static void script_poll(void)
             }
         }
     }
+    {   /* test: <ENV>LOOK="ms:dx:dy;..." - mouse look on, that much motion at that time */
+        static const char *lp;
+        static int init;
+        if (!init) { init = 1; lp = getenv(ENV("LOOK")); if (lp) opt_mouselook = 1; }
+        while (lp && *lp) {
+            unsigned ms; int dx, dy, used = 0;
+            if (sscanf(lp, "%u:%d:%d%n", &ms, &dx, &dy, &used) < 3) { lp = NULL; break; }
+            if (t < ms) break;
+            look_dx += dx; look_dy += dy;
+            lp += used;
+            if (*lp == ';') lp++;
+        }
+    }
+    {   /* test: <ENV>ALTTAB=ms does what Alt+Tab away and back does */
+        static int done;
+        const char *a = getenv(ENV("ALTTAB"));
+        if (a && !done && t >= (u32)atoi(a)) {
+            void wm_activate_app(int on);
+            done = 1;
+            rt_log("test: alt-tab\n");
+            wm_activate_app(0);
+            wm_activate_app(1);
+        }
+    }
     if (quit_at && t >= quit_at) {
         void thr_dump(void);
         rt_log("test quit at %u ms\n", t);
@@ -276,6 +325,7 @@ static void frame_done(void)
         last_fps = t;
         last_frames = frames;
     }
+    mouselook_update();
     script_poll();
 }
 
@@ -360,13 +410,29 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         break;
     case WM_SYSCHAR: if (wp == VK_RETURN) return 0; break;
     case WM_COMMAND: if (present_menu_command(LOWORD(wp))) { InvalidateRect(h, NULL, FALSE); return 0; } break;
-    case WM_KEYDOWN: win_input_count++; wasd_map(&wp, &lp, 1); keys[wp & 0xff] = 0x80; dik_event(lp, 1); wm_key(WM_KEYDOWN, (u32)wp, (u32)lp); return 0;
-    case WM_KEYUP: wasd_map(&wp, &lp, 0); keys[wp & 0xff] = 0; dik_event(lp, 0); wm_key(WM_KEYUP, (u32)wp, (u32)lp); return 0;
+    case WM_KEYDOWN:
+        if (wp == 'Q' && dre_active()) {   /* mouse look on / off */
+            void present_toggle_mouselook(void);
+            if (!(lp & (1 << 30))) present_toggle_mouselook();
+            return 0;
+        }
+        win_input_count++; wasd_map(&wp, &lp, 1); keys[wp & 0xff] = 0x80; dik_event(lp, 1); wm_key(WM_KEYDOWN, (u32)wp, (u32)lp); return 0;
+    case WM_KEYUP:
+        if (wp == 'Q' && dre_active()) return 0;
+        wasd_map(&wp, &lp, 0); keys[wp & 0xff] = 0; dik_event(lp, 0); wm_key(WM_KEYUP, (u32)wp, (u32)lp); return 0;
     case WM_MOUSEWHEEL: di_mouse_wheel((short)HIWORD(wp)); return 0;
-    case WM_CHAR: if (wasd_held) return 0; wm_key(WM_CHAR, (u32)wp, (u32)lp); return 0;
-    case WM_MOUSEMOVE: map_mouse(lp, &glp); di_motion(glp); wm_mouse(WM_MOUSEMOVE, (u32)wp, glp & 0xffff, glp >> 16); return 0;
+    case WM_CHAR: if (wasd_held || ((wp == 'q' || wp == 'Q') && dre_active())) return 0; wm_key(WM_CHAR, (u32)wp, (u32)lp); return 0;
+    case WM_MOUSEMOVE:
+        if (look_state) {   /* mouse look: the motion turns the view, the pointer goes back to the centre */
+            POINT c = look_centre(), p;
+            GetCursorPos(&p);
+            if (p.x != c.x || p.y != c.y) { look_dx += p.x - c.x; look_dy += p.y - c.y; SetCursorPos(c.x, c.y); }
+            return 0;
+        }
+        map_mouse(lp, &glp); di_motion(glp); wm_mouse(WM_MOUSEMOVE, (u32)wp, glp & 0xffff, glp >> 16); return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_MBUTTONDOWN: case WM_MBUTTONUP:
-        map_mouse(lp, &glp);
+        if (look_state) glp = 320u | (126u << 16);   /* mouse look: clicks go to the crosshair */
+        else map_mouse(lp, &glp);
         di_motion(glp);
         di_mouse_button(m <= WM_LBUTTONUP ? 0 : m <= WM_RBUTTONUP ? 1 : 2, m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN);
         if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN) { win_input_count++; SetCapture(h); keys[m == WM_LBUTTONDOWN ? VK_LBUTTON : VK_RBUTTON] = 0x80; }
@@ -445,6 +511,64 @@ void win_cursor(int show)
 }
 
 u32 win_key_state(int vk) { return keys[vk & 0xff]; }
+
+static int in_menu_flag(void) { return in_menu; }
+
+/* the window's centre on the screen (mouse look holds the pointer there) */
+static POINT look_centre(void)
+{
+    RECT r;
+    GetClientRect(hwnd, &r);
+    POINT p = { r.right / 2, r.bottom / 2 };
+    ClientToScreen(hwnd, &p);
+    return p;
+}
+
+/* once a frame: set the pointer lock up or take it down as the mode and
+   the away mission come and go */
+static void mouselook_update(void)
+{
+    static u32 last_on;
+    int want = mouselook_on();
+    if (want) last_on = now_ms();
+    /* a loading pause in the away mission is not the end of it */
+    else if (look_state && opt_mouselook && !in_menu && now_ms() - last_on < 1500) want = 1;
+    if (want == look_state) return;
+    look_state = want;
+    look_dx = look_dy = 0;
+    if (want) {
+        rt_log("mouse look on\n");
+        if (hwnd && !hidden) {
+            RECT r;
+            GetClientRect(hwnd, &r);
+            MapWindowPoints(hwnd, NULL, (POINT *)&r, 2);
+            ClipCursor(&r);
+            POINT c = look_centre();
+            SetCursorPos(c.x, c.y);
+        }
+        cursor_hidden = 1;
+    } else {
+        rt_log("mouse look off\n");
+        if (hwnd && !hidden) ClipCursor(NULL);
+        cursor_hidden = game_cursor_hidden;
+        /* switched off by the player: the cursor back in the middle of the
+           lower screen (the panel) */
+        if (!opt_mouselook && dre_active()) {
+            if (hwnd && !hidden) {
+                RECT r;
+                GetClientRect(hwnd, &r);
+                int x, y, w, h;
+                dest_rect(r.right, r.bottom, &x, &y, &w, &h);
+                POINT p = { x + 320 * w / 640, y + 360 * h / 480 };
+                ClientToScreen(hwnd, &p);
+                SetCursorPos(p.x, p.y);
+            }
+            di_motion(320 | (360u << 16));
+            wm_mouse(WM_MOUSEMOVE, 0, 320, 360);
+        }
+    }
+    if (hwnd) { POINT p; GetCursorPos(&p); SetCursorPos(p.x, p.y); }   /* re-evaluates WM_SETCURSOR */
+}
 
 /* ---------------- USER32 natives (queue, cursor, keys) ---------------- */
 void wm_mouse_fetched(u32 h, u32 msg);
