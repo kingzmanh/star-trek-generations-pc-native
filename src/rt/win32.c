@@ -299,74 +299,12 @@ static void api_GetFileType(void)
     RET(g && g->kind == 1 ? FILE_TYPE_DISK : ARG(0) >= 0x10 && ARG(0) < 0x14 ? FILE_TYPE_CHAR : FILE_TYPE_UNKNOWN, 1);
 }
 
-/* Music: the game mounts one music archive, MUSIC.<disc> of the disc it
-   thinks is in the drive, and asks for a track it does not find there as
-   <hd>\DATA\MUSIC\<track>.WAV.  Both discs are here, so such a track is
-   taken from MUSIC.1 / MUSIC.2 (zip archives, tracks stored uncompressed)
-   and handed over as a file in the temp folder. */
-static HANDLE music_from_archives(const char *host)
-{
-    const char *m = NULL;
-    for (const char *c = host; *c && !m; c++) if (!_strnicmp(c, "\\hd\\DATA\\MUSIC\\", 15)) m = c;
-    if (!m || strchr(m + 15, '\\')) return INVALID_HANDLE_VALUE;
-    const char *name = m + 15;
-    char tmp[MAX_PATH], out[MAX_PATH + 64];
-    GetTempPathA(sizeof tmp, tmp);
-    snprintf(out, sizeof out, "%sstgens_music", tmp);
-    CreateDirectoryA(out, NULL);
-    snprintf(out + strlen(out), 64, "\\%s", name);
-    HANDLE h = CreateFileA(out, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h != INVALID_HANDLE_VALUE) return h;
-    for (int disc = 1; disc <= 2; disc++) {
-        char arc[700];
-        snprintf(arc, sizeof arc, "%s\\cd\\GENS\\MUSIC.%d", rt_root, disc);
-        FILE *f = fopen(arc, "rb");
-        if (!f) continue;
-        u8 tail[0x10000 + 22];
-        fseek(f, 0, SEEK_END);
-        long size = ftell(f), from = size > (long)sizeof tail ? size - (long)sizeof tail : 0;
-        fseek(f, from, SEEK_SET);
-        size_t got = fread(tail, 1, sizeof tail, f);
-        long eocd = -1;
-        for (long i = (long)got - 22; i >= 0; i--)
-            if (tail[i] == 'P' && tail[i + 1] == 'K' && tail[i + 2] == 5 && tail[i + 3] == 6) { eocd = i; break; }
-        if (eocd < 0) { fclose(f); continue; }
-        u32 cd_size = *(u32 *)(tail + eocd + 12), cd_off = *(u32 *)(tail + eocd + 16);
-        u8 *cd = malloc(cd_size);
-        fseek(f, (long)cd_off, SEEK_SET);
-        if (!cd || fread(cd, 1, cd_size, f) != cd_size) { free(cd); fclose(f); continue; }
-        for (u32 o = 0; o + 46 <= cd_size && *(u32 *)(cd + o) == 0x02014b50u;) {
-            u16 nl = *(u16 *)(cd + o + 28), xl = *(u16 *)(cd + o + 30), cl = *(u16 *)(cd + o + 32);
-            u16 method = *(u16 *)(cd + o + 10);
-            u32 len = *(u32 *)(cd + o + 20), loc = *(u32 *)(cd + o + 42);
-            if (method == 0 && nl == strlen(name) && !_strnicmp((char *)cd + o + 46, name, nl)) {
-                u8 lh[30];
-                fseek(f, (long)loc, SEEK_SET);
-                if (fread(lh, 1, 30, f) == 30) {
-                    fseek(f, (long)(loc + 30 + *(u16 *)(lh + 26) + *(u16 *)(lh + 28)), SEEK_SET);
-                    u8 *data = malloc(len);
-                    FILE *w = data && fread(data, 1, len, f) == len ? fopen(out, "wb") : NULL;
-                    if (w) { fwrite(data, 1, len, w); fclose(w); }
-                    free(data);
-                    rt_log("music: %s from MUSIC.%d\n", name, disc);
-                }
-                free(cd); fclose(f);
-                return CreateFileA(out, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-            }
-            o += 46 + nl + xl + cl;
-        }
-        free(cd); fclose(f);
-    }
-    return INVALID_HANDLE_VALUE;
-}
-
 /* CreateFileA(name, access, share, sec, disp, flags, template) */
 static void api_CreateFileA(void)
 {
     char p[700];
     path_to_host(gstr(ARG(0)), p, sizeof p);
     HANDLE h = CreateFileA(p, ARG(1), ARG(2) | FILE_SHARE_READ, NULL, ARG(4), FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE && ARG(4) == OPEN_EXISTING && !(ARG(1) & GENERIC_WRITE)) h = music_from_archives(p);
     if (h == INVALID_HANDLE_VALUE) {
         last_error = GetLastError();
         rt_log("CreateFileA %s -> %s failed (%u)\n", gstr(ARG(0)), p, last_error);
