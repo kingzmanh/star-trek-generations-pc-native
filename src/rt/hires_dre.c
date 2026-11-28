@@ -21,7 +21,7 @@
 #define HR_SIDE_L 0x40000000u       /* widescreen: the view turned 45 degrees left / right */
 #define HR_SIDE_R 0x42000000u
 static int wide_ext;                /* widescreen: base pixels beyond each side of the 640 frame this frame */
-static u32 side_hr;                 /* the horizon row (N x) the sides were rendered with, 16.16 */
+static double side_hr, main_hr;     /* the horizon rows (N x) the sides and the view were rendered with */
 static int side_h;                  /* the sides' rows (N x): tall, down to the screen's bottom */
 
 static int base_w, base_h, base_flip, set_n = 1;   /* the game's own DRE size, the N it was set to */
@@ -339,8 +339,42 @@ void N_dre_render(void)
             u32 sinv = RD32(0x57d9cc), cosv = RD32(0x57d9d0);
             u32 posx = RD32(0x57d9b8), posz = RD32(0x57d9c0);
             u32 pick = RD32(0x552164), counter = RD32(0x57d83c);
-            WR32(0x552164, 0);           /* no aiming / using in these */
+            u32 pick_x = RD32(0x579fd0), pick_y = RD32(0x579fd4), tilt = RD32(0x57d9d8);
+            WR32(0x552164, 0);           /* no aiming / using in these, */
+            WR32(0x579fd0, 0xffffffffu); /* and nothing recorded under the crosshair: the */
+            WR32(0x579fd4, 0xffffffffu); /* drawers note the thing at that point in any render */
             set_height(1);
+            /* The tilt (pitch) is a shift of the picture (rows move by f * tan):
+               the sides get their own, so that every row the screen needs
+               from them lies inside them - looking down or up included.
+               A screen row y (N x, view rows) at a column X across maps into a
+               turned view at row hs + (y - hm) / Z', Z' = (|X| + 1) / sqrt 2. */
+            {
+                double f = proj_f > 0 ? proj_f : W * 0.5, cy = H * 0.5 - 0.5, r2 = sqrt(0.5);
+                double hm = cy - f * ((s32)tilt / 65536.0);
+                int split = Hs > H, oy = split ? dst_y * n : 0;
+                double xv = W * 0.5 / f, xf = 320.0 * n / f, xe = (320.0 + ext) * n / f;
+                /* columns beside the view inside the 640 frame (split: rows
+                   of the view), and outside the frame (split: all rows) */
+                double sets[2][4] = {
+                    { xv, xf, (double)-oy, (double)H },
+                    { xf, xe, (double)-oy, (double)(split ? 480 * n - oy : H) },
+                };
+                double lo = 1e9, hi = -1e9;
+                for (int k = split ? 0 : 1; k < 2; k++)
+                    for (int a = 0; a < 2; a++)
+                        for (int b = 0; b < 2; b++) {
+                            double iz = 1.0 / ((sets[k][a] + 1) * r2), v = (sets[k][2 + b] - hm) * iz;
+                            if (v < lo) lo = v;
+                            if (v > hi) hi = v;
+                        }
+                double hs = -lo + ((Hs - 2) - (hi - lo)) * 0.5;
+                if (hi - lo > Hs - 2) hs = -lo + 1;
+                s32 ts = (s32)floor((cy - hs) / f * 65536.0 + 0.5);
+                WR32(0x57d9d8, (u32)ts);
+                side_hr = cy - f * (ts / 65536.0);
+                main_hr = hm;
+            }
             for (int side = 0; side < 2; side++) {
                 u16 h = (u16)(head + (side ? -0x2000 : 0x2000));   /* heading down = turning right */
                 u32 e = RD32(0x55215c) + ((h >> 4) & 0xfff8u);     /* 4b5340: sin / cos from the table */
@@ -357,6 +391,9 @@ void N_dre_render(void)
                 WR32(0x57d83c, counter);
             }
             set_height(0);
+            WR32(0x57d9d8, tilt);
+            WR32(0x579fd0, pick_x);
+            WR32(0x579fd4, pick_y);
             WR32(0x57d9b8, posx);
             WR32(0x57d9c0, posz);
             WR16(0x57d9c8, head);
@@ -365,7 +402,6 @@ void N_dre_render(void)
             WR32(0x552164, pick);
             wide_ext = ext;
             side_h = Hs;
-            side_hr = RD32(0x57d9d8);
         }
     }
     u32 sp = cpu.r[R_ESP];
@@ -506,7 +542,7 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
         int Hl = split ? 480 * n : H, oy = split ? dst_y * n : 0;   /* layer row of the view's first row */
         wl = realloc(wl, (size_t)Wl * Hl * 4);
         double f = proj_f > 0 ? proj_f : W * 0.5, cx = W * 0.5 - 0.5, cy = H * 0.5 - 0.5, r2 = sqrt(0.5);
-        double hr = cy - f * ((s32)side_hr / 65536.0);
+        double hr = main_hr, hs = side_hr;   /* v = hs + (y - hr) / Z' */
         /* per column: where in which turned view, and the row mapping
            v = hr - (hr - y) / Z' as a + y * b in 16.16 */
         static const u8 **col_src; static s64 *col_a, *col_b; static int cols;
@@ -526,7 +562,7 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
             if (u < 0 || u >= W) continue;
             double iz = 1.0 / Zp;
             col_src[lc] = MEM + (right ? HR_SIDE_R : HR_SIDE_L) + u;
-            col_a[lc] = (s64)floor((hr - hr * iz + 0.5) * 65536.0);
+            col_a[lc] = (s64)floor((hs - hr * iz + 0.5) * 65536.0);
             col_b[lc] = (s64)floor(iz * 65536.0 + 0.5);
         }
         /* under the panels (split: drawn over it) nothing is needed */
