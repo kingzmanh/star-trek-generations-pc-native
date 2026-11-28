@@ -537,11 +537,16 @@ static void power_step(int dir)
     if (tx < 253) tx = 253;
     if (tx > 426) tx = 426;
     int ty = 270;
-    force_cur_x = tx; force_cur_y = ty; force_cur_until = now_ms() + 400;
+    /* where the game's cursor is now (the crosshair): it goes back there right
+       after the click, and the game's cursor shape is not changed meanwhile */
+    int bx = look_state ? 320 : last_gx >= 0 ? last_gx : 320, by = look_state ? 126 : last_gy >= 0 ? last_gy : 126;
+    force_cur_x = tx; force_cur_y = ty; force_cur_until = now_ms() + 150;
     di_motion((u32)tx | ((u32)ty << 16));
     wm_mouse(WM_MOUSEMOVE, 0, tx, ty);
     wm_mouse(WM_LBUTTONDOWN, 1, tx, ty);
     wm_mouse(WM_LBUTTONUP, 0, tx, ty);
+    di_motion((u32)bx | ((u32)by << 16));
+    wm_mouse(WM_MOUSEMOVE, 0, bx, by);
     rt_log("power: marker at %d, clicked %d\n", power_marker, tx);
     power_marker = tx;                    /* where it goes - quick steps stack up */
     power_marker_ms = now_ms() + 300;     /* until the game has drawn it there */
@@ -930,7 +935,13 @@ void win_set_guest_cursor(u32 c)
 }
 u32 win_guest_cursor(void) { return guest_cursor; }
 int mouselook_locked(void) { return look_state; }
-void api_SetCursor(void) { u32 o = guest_cursor; win_set_guest_cursor(ARG(0)); RET(o, 1); }
+void api_SetCursor(void)
+{
+    u32 o = guest_cursor;
+    if (now_ms() < force_cur_until + 300) RET(o, 1);   /* our power click on the panel: the crosshair stays */
+    win_set_guest_cursor(ARG(0));
+    RET(o, 1);
+}
 void api_ShowCursor(void) { guest_cursor_count += ARG(0) ? 1 : -1; win_cursor(guest_cursor_count >= 0); RET(guest_cursor_count, 1); }
 /* cursor handles: 0x5xxxx = resource id of sgens.exe, 0x6xxxx = system cursor */
 void api_LoadCursorA(void) { u32 id = ARG(1); RET(ARG(0) ? 0x00050000u | (id & 0xffff) : 0x00060000u | (id & 0xffff), 2); }
