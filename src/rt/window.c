@@ -57,6 +57,15 @@ int mouselook_on(void) { return opt_mouselook && dre_active() && !in_menu_flag()
 static void mouselook_update(void);
 static POINT look_centre(void);
 static int look_raw;             /* raw mouse input registered: the pointer is locked, WM_INPUT gives the motion */
+/* mouse look: the right button takes what is under the crosshair
+   (game_tweaks.c, look_take) instead of going to the game */
+static int look_button(int right, int down)
+{
+    extern int look_take;
+    if (!look_state || !right) return 0;
+    if (down) look_take = 1;
+    return 1;
+}
 
 /* away missions: W A S D move like the arrow keys (forward, turn left, back,
    turn right) - with mouse look, A and D step sideways (the game's numpad
@@ -194,6 +203,7 @@ static void script_poll(void)
         } else if (e->done == 1 && e->kind != 0 && t >= e->at + 300) {
             int r = e->kind == 2;
             e->done = 3;
+            if (look_button(r, 1)) continue;
             keys[r ? VK_RBUTTON : VK_LBUTTON] = 0x80;
             win_input_count++;
             di_mouse_button(r, 1);
@@ -203,6 +213,7 @@ static void script_poll(void)
             if (e->kind == 0) key_event(e->a, 0);
             else {
                 int r = e->kind == 2;
+                if (look_button(r, 0)) continue;
                 keys[r ? VK_RBUTTON : VK_LBUTTON] = 0; di_mouse_button(r, 0); wm_mouse(r ? WM_RBUTTONUP : WM_LBUTTONUP, 0, e->a, e->b);
             }
         }
@@ -444,6 +455,7 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         map_mouse(lp, &glp); di_motion(glp); wm_mouse(WM_MOUSEMOVE, (u32)wp, glp & 0xffff, glp >> 16); return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_MBUTTONDOWN: case WM_MBUTTONUP:
+        if (look_button(m == WM_RBUTTONDOWN || m == WM_RBUTTONUP, m == WM_RBUTTONDOWN)) return 0;
         if (look_state) glp = 320u | (126u << 16);   /* mouse look: clicks go to the crosshair */
         else map_mouse(lp, &glp);
         di_motion(glp);

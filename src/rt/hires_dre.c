@@ -152,6 +152,66 @@ void N_dre_wallproj(void)
     rt_wrap_orig("N_dre_wallproj", NULL)();
 }
 
+/* 4c1a50 (fastcall span): a floor / ceiling plane's texture gradients for
+   the span drawer (4c84a0), which starts each row at column 0.  The ray
+   through column 0 is (X, 1) with X = -1 built in - the left edge at 45
+   degrees.  The same code with X = -tan(fov / 2); at 90 degrees the
+   original runs.  (Products are 16.16: (a * b) >> 16.) */
+static s32 FM(s32 a, s32 b) { return (s32)(((s64)a * b) >> 16); }
+void N_dre_floor(void)
+{
+    static int force = -1;   /* test: <ENV>FLOORNATIVE runs this at 90 degrees too (must match the original) */
+    if (force < 0) force = getenv(ENV("FLOORNATIVE")) != NULL;
+    if (proj_t == 1.0 && !force) { rt_wrap_orig("N_dre_floor", NULL)(); return; }
+    u32 p = cpu.r[R_ECX], o = RD32(p + 0x104);
+    s32 sinv = (s32)RD32(0x57d9cc), cosv = (s32)RD32(0x57d9d0), camx = (s32)RD32(0x57d9b8), camz = (s32)RD32(0x57d9c0);
+    s32 pit = (s32)RD32(0x57d9d8), top = (s32)RD32(0x57bed8), k = (s32)RD32(0x57bec0);
+    s32 hgt = ((s32)RD32(o + 0x20) - (s32)RD32(0x57d9bc)) - pit;
+    s32 zc = (pit - top) + hgt;
+    s32 s0 = -(pit - top);
+    s32 xc = (s32)floor(hgt * proj_t + 0.5);          /* the original: hgt (X = -1) */
+    s32 a7 = FM(s0, camx) + FM(zc, cosv) + FM(-xc, sinv);
+    s32 a15 = (FM(zc, sinv) - FM(-xc, cosv)) + FM(s0, camz);
+    s32 cstep = FM(hgt, k);
+    s32 c20 = -FM(cstep, cosv);
+    s32 c8 = FM(cstep, sinv);
+    s32 rstep = -k;
+    s32 r10 = FM(rstep, camx) + FM(k, cosv);
+    s32 r16 = FM(k, sinv) + FM(rstep, camz);
+    s32 ts = (s32)RD32(o + 0x48), tv = (s32)RD32(o + 0x50);
+    s32 u0 = (s32)RD32(o + 0x44), v0 = (s32)RD32(o + 0x4c);
+    if (RD16(o + 0x60)) u0 += (s32)((((u32)((s32)(s16)RD16(o + 0x60) * (s32)RD32(0x57a034))) & 0x1ffffu) * 0x40u);
+    if (RD16(o + 0x62)) v0 += (s32)((((u32)((s32)(s16)RD16(o + 0x62) * (s32)RD32(0x57a034))) & 0x1ffffu) * 0x40u);
+    s32 o11c, o120, o124, o128, o12c, o130;
+    u16 rot = RD16(o + 0x11e);
+    if (!rot) {
+        o11c = FM(s0, u0) + FM(a7, ts);
+        o120 = FM(c8, ts);
+        o124 = FM(rstep, u0) + FM(r10, ts);
+        o128 = FM(s0, v0) + FM(a15, tv);
+        o12c = FM(c20, tv);
+        o130 = FM(rstep, v0) + FM(r16, tv);
+    } else {   /* the texture turned on the plane */
+        u32 e = RD32(0x55215c) + ((rot >> 4) & 0xfff8u);
+        s32 rs = (s32)RD32(e), rc = (s32)RD32(e + 4);
+        s32 u12 = FM(ts, rc), u13 = FM(ts, rs), v17 = -FM(tv, rs), v14 = FM(tv, rc);
+        o11c = FM(s0, u0) + FM(a15, u13) + FM(a7, u12);
+        o120 = FM(c8, u12) + FM(c20, u13);
+        o124 = FM(r10, u12) + FM(r16, u13) + FM(rstep, u0);
+        o128 = FM(s0, v0) + FM(a15, v14) + FM(a7, v17);
+        o12c = FM(c8, v17) + FM(c20, v14);
+        o130 = FM(r10, v17) + FM(r16, v14) + FM(rstep, v0);
+    }
+    o11c >>= 2; o120 >>= 2; o124 >>= 2; o128 >>= 2; o12c >>= 2; o130 >>= 2;
+    s32 o134 = s0;
+    s32 z = (s32)RD32(p + 0x10c) * 0x10000;
+    if (z > 0xffff) { o11c += FM(o124, z); o128 += FM(o130, z); o134 += FM(rstep, z); }
+    WR32(p + 0x11c, (u32)o11c); WR32(p + 0x120, (u32)o120); WR32(p + 0x124, (u32)o124);
+    WR32(p + 0x128, (u32)o128); WR32(p + 0x12c, (u32)o12c); WR32(p + 0x130, (u32)o130);
+    WR32(p + 0x134, (u32)o134); WR32(p + 0x138, (u32)rstep);
+    RET(cpu.r[R_EAX], 0);
+}
+
 /* 4b58a0(width, height, flip): DRE screen size */
 void N_dre_setsize(void)
 {
@@ -261,6 +321,7 @@ void N_dre_render(void)
 void N_dre_pick(void)
 {
     int n = set_n;
+    if (dre_hires_debug) rt_log("dre pick: type %u at %d,%d\n", RD32(0x552164), (s32)cpu.r[R_ECX], (s32)cpu.r[R_EDX]);
     if (n > 1) {
         s32 x = (s32)cpu.r[R_ECX], y = (s32)cpu.r[R_EDX];
         if (x >= 0) cpu.r[R_ECX] = (u32)(x * n + n / 2);

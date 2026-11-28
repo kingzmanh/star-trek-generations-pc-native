@@ -79,6 +79,31 @@ u32 rt_ramp_div(u32 *eax, int which)
     return 100u;
 }
 
+/* Mouse look: the right button takes what is under the crosshair (window.c
+ * sets look_take).  The game's take / use (Ctrl, a click: +0x254 / +0x258)
+ * uses the item in hand (+0x2dc) if there is one - the phaser fires - and
+ * reaches out with the empty hand otherwise (the hand animation, then a
+ * pick at the view's centre).  Mouse look holds the pointer, so the item
+ * cannot be put back in the inventory first: for this one request the
+ * hand is empty, and the item is given back right after. */
+int look_take;
+static void player_orig(u32 p)
+{
+    void (*orig)(void) = rt_wrap_orig("N_player_update", NULL);
+    if (look_take && !RD32(p + 0x2e8)) {          /* +0x2e8: a take / use still running */
+        u32 item = RD32(p + 0x2dc);
+        look_take = 0;
+        WR32(p + 0x2dc, 0);
+        WR32(p + 0x254, 1);
+        orig();
+        WR32(p + 0x2dc, item);
+        extern int dre_hires_debug;
+        if (dre_hires_debug) rt_log("mouse look: take (item %08x set aside)\n", item);
+        return;
+    }
+    orig();
+}
+
 /* 43ad04 (fastcall): the away-mission player's controls, once a frame -
    STG_DREDEBUG logs the forward / sideways speed */
 void N_player_update(void)
@@ -114,7 +139,7 @@ void N_player_update(void)
             if (acc < 50) goto after;              /* not this frame (mouse look still turns) */
             WR32(0x546d68, acc);
             acc = 0;
-            rt_wrap_orig("N_player_update", NULL)();
+            player_orig(p);
             WR32(0x546d68, dt);
             extern int dre_hires_debug;
             static u32 n, t0;
@@ -123,7 +148,7 @@ void N_player_update(void)
         }
         acc = 0;
     }
-    rt_wrap_orig("N_player_update", NULL)();
+    player_orig(p);
 after:
     {   /* mouse look (window.c): the motion since the last frame turns (4b6790,
            heading += angle) and tilts (4b67a0, pitch -= angle) the view; the

@@ -632,6 +632,7 @@ static HMENU build_menu(void)
     AppendMenuW(game, MF_SEPARATOR, 0, NULL);
     AppendMenuW(game, MF_STRING, ID_MOUSELOOK, L"&Mouse look in away missions	Q");
     AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"The mouse turns and tilts the view, the cursor is the crosshair,");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"left button uses the item in hand (fires), right button takes");
     AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"W/S walk, A/D step sideways; Q switches it off and on");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)video, L"&Video");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)game, L"&Game");
@@ -674,6 +675,8 @@ static void set_client_size(int w, int h)
 static const char *controls_text =
     "Mouse: the game's own controls (Stellar Cartography, briefings, space combat panels).\n"
     "Away missions: arrow keys move and turn, the mouse aims and uses.\n"
+    "Mouse look (Game menu, Q): the mouse turns, W/S/A/D move, the left button uses\n"
+    "the item in hand (fires the phaser), the right button takes what is under the crosshair.\n"
     "Esc: skip a movie / open the game's Options menu (save, load, quit).\n\n"
     "Alt+Enter: fullscreen / window.\n"
     "The menu bar (Video, View, Help) is shown in window mode.";
