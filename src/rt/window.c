@@ -48,11 +48,14 @@ static void di_motion(u32 glp)
    cursor stays on the centre of the view, as a crosshair for firing and
    using.  Off again: the cursor comes back in the middle of the lower screen. */
 int dre_active(void);
-extern int opt_mouselook;
+extern int opt_mouselook, opt_mousemode;
 int look_dx, look_dy;            /* host pixels of motion not applied yet */
 static int look_state;           /* the lock as it is set up now */
 extern int win_wide_gx, win_wide_gy;   /* the pointer in game coordinates, not clamped */
 static int aim_clamp_x(int gx, int gy);
+extern int win_on_3d;
+static HCURSOR shown_cursor(void);
+static void dest_rect(int cw, int ch, int *x, int *y, int *w, int *h);
 static int hidden;
 static int in_menu_flag(void);
 int mouselook_on(void) { return opt_mouselook && dre_active() && !in_menu_flag(); }
@@ -159,6 +162,7 @@ static void script_init(void)
         c += used;
         int kind = 1;
         if (c[0] == ',' && c[1] == 'r') { kind = 2; c += 2; }   /* "x,y,ms,r": right button */
+        else if (c[0] == ',' && (c[1] == 'h' || c[1] == 'g')) { kind = c[1] == 'h' ? 3 : 4; c += 2; }   /* through the window: left / right */
         evs[nev++] = (Ev){ ms, kind, x, y, 150, 0 };
         if (*c == ';') c++;
     }
@@ -172,7 +176,7 @@ static void script_init(void)
 
 static void key_event(u32 vk, int down)
 {
-    if ((vk == VK_TAB || vk == VK_F1 || vk == VK_F3) && hwnd) {   /* ours: through the window procedure */
+    if ((vk == VK_TAB || vk == VK_F1 || vk == VK_F3 || vk == 'Q') && hwnd) {   /* ours: through the window procedure */
         SendMessageA(hwnd, down ? WM_KEYDOWN : WM_KEYUP, vk, down ? 1 : (LPARAM)0xc0000001u);
         return;
     }
@@ -206,6 +210,17 @@ static void script_poll(void)
     for (int i = 0; i < nev; i++) {
         Ev *e = &evs[i];
         if (e->done == 2) continue;
+        if (e->kind >= 3) {   /* a click through the window procedure, as a real mouse */
+            RECT cr; GetClientRect(hwnd, &cr);
+            int x, y, w, h;
+            dest_rect(cr.right, cr.bottom, &x, &y, &w, &h);
+            LPARAM lp = MAKELPARAM(x + (int)e->a * w / 640, y + (int)e->b * h / 480);
+            int r = e->kind == 4;
+            if (!e->done && t >= e->at) { e->done = 1; SendMessageA(hwnd, WM_MOUSEMOVE, 0, lp); }
+            else if (e->done == 1 && t >= e->at + 300) { e->done = 3; SendMessageA(hwnd, r ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, r ? MK_RBUTTON : MK_LBUTTON, lp); }
+            else if (e->done == 3 && t >= e->at + 300 + e->hold) { e->done = 2; SendMessageA(hwnd, r ? WM_RBUTTONUP : WM_LBUTTONUP, 0, lp); }
+            continue;
+        }
         if (!e->done && t >= e->at) {
             e->done = 1;
             if (e->kind == 0) key_event(e->a, 1);
@@ -408,6 +423,16 @@ int win_wide_gx = -100000;   /* the pointer's game x, not clamped (the widescree
 int win_wide_gy;
 int win_panel_dead;   /* the pointer is on the console art: clicks are not the game's */
 int win_compact_inv;   /* the pointer is on the compact HUD's inventory */
+int win_on_3d;         /* the pointer is on the 3D (not a panel) */
+/* aim / pointer modes: a take reaches for the clicked place (hires_dre.c N_dre_pick) */
+static int take_px, take_py;
+static u32 take_ms;
+int win_take_ptr(int *x, int *y)
+{
+    if (!take_ms || now_ms() - take_ms > 3000) return 0;
+    take_ms = 0; *x = take_px; *y = take_py;
+    return 1;
+}
 /* widescreen 3D, free aim: beside the view (the wide sides, and the 4:3
    screen's own columns left and right of it, 3D too now) the game gets the
    view's edge, so the view keeps the crosshair and the clicks; the aim
@@ -431,6 +456,7 @@ static int map_mouse(LPARAM lp, u32 *out)
     int mx = (short)LOWORD(lp), my = (short)HIWORD(lp);
     int gx = w ? (mx - x) * 640 / w : 0, gy = h ? (my - y) * 480 / h : 0;
     win_panel_dead = 0;
+    win_on_3d = 0;
     {   /* widescreen panels moved (present.c): split - the officer panel at the
            window's left edge, the inventory at its right edge, the console art
            between them takes no clicks; hidden - the panel rows are 3D */
@@ -442,12 +468,14 @@ static int map_mouse(LPARAM lp, u32 *out)
                none, the rest is 3D - below the view it aims at the view's last row */
             int hx, hy, hit = present_compact_hit(mx, my, &hx, &hy);
             if (hit == 1) { gx = hx; gy = hy; win_compact_inv = 1; }
+            else if (hit == 3) { gx = hx; gy = hy; }   /* the viewscreen */
             else if (hit == 2) win_panel_dead = 1;
             else {   /* the 3D: the view is shown dre_view_shift() rows lower */
                 int dre_view_shift(void);
                 gy -= dre_view_shift();
                 if (gy < t) gy = t;
                 if (gy >= b) gy = b - 1;
+                win_on_3d = 1;
             }
             if (win_panel_dead) { gx = 320; gy = 470; }
         } else if (!look_state && mode == 1 && dre_view_rect(&l, &t, &r, &b) && gy >= 252 && gy < 480 && x > 0) {
@@ -467,6 +495,10 @@ static int map_mouse(LPARAM lp, u32 *out)
     if (gy < 0) gy = 0;
     if (gy > 479) gy = 479;
     win_wide_gy = gy;
+    {
+        int present_hud_mode(void), dre_view_rect_any(int *l, int *t, int *r, int *b), l, t, r, b;
+        if (present_hud_mode() != 2 && !win_panel_dead && dre_view_rect_any(&l, &t, &r, &b) && gy >= t && gy < b) win_on_3d = 1;
+    }
     gx = aim_clamp_x(gx, gy);
     *out = (u32)gx | ((u32)gy << 16);
     return mx >= x && mx < x + w && my >= y && my < y + h;
@@ -545,6 +577,25 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             map_mouse(lp, &glp);
             if (win_panel_dead && (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN)) return 0;
             if (win_compact_inv && m == WM_LBUTTONUP) { void present_inventory_clicked(void); present_inventory_clicked(); }
+            /* aim: right takes what is under the pointer; pointer: left takes /
+               uses it, right is the game's left (the item in hand) */
+            if (win_on_3d && dre_active() && opt_mousemode >= 1) {
+                int r = m == WM_RBUTTONDOWN || m == WM_RBUTTONUP, down = m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN;
+                if ((opt_mousemode == 1 && r) || (opt_mousemode == 2 && !r && m != WM_MBUTTONDOWN && m != WM_MBUTTONUP)) {
+                    if (down) {
+                        extern int look_take;
+                        extern u32 look_take_ms;
+                        int dre_view_rect_any(int *l, int *t, int *r2, int *b), l, t, r2, b;
+                        if (dre_view_rect_any(&l, &t, &r2, &b)) {
+                            int wx = win_wide_gx > -100000 ? win_wide_gx : (int)(glp & 0xffff);
+                            take_px = wx - l; take_py = (int)(glp >> 16) - t; take_ms = now_ms();
+                        }
+                        look_take = 1; look_take_ms = now_ms();
+                    }
+                    return 0;
+                }
+                if (opt_mousemode == 2 && r) m = m == WM_RBUTTONDOWN ? WM_LBUTTONDOWN : WM_LBUTTONUP;
+            }
         }
         di_motion(glp);
         di_mouse_button(m <= WM_LBUTTONUP ? 0 : m <= WM_RBUTTONUP ? 1 : 2, m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN);
@@ -553,7 +604,7 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         wm_mouse(m, (u32)wp, glp & 0xffff, glp >> 16);
         return 0;
     case WM_SETCURSOR:
-        if (LOWORD(lp) == HTCLIENT) { SetCursor(cursor_hidden ? NULL : host_cursor ? host_cursor : LoadCursorA(NULL, IDC_ARROW)); return TRUE; }
+        if (LOWORD(lp) == HTCLIENT) { SetCursor(shown_cursor()); return TRUE; }
         break;
     case WM_SIZE: InvalidateRect(h, NULL, FALSE); return 0;
     case WM_INPUT:   /* raw mouse motion: mouse look */
@@ -629,6 +680,12 @@ int win_pump(int wait)
    messages while the pointer is on the window.  A briefing waits for the
    queue to be empty before it loads the mission and makes PROCEED live, so
    PROCEED never flashed until Alt+Tab took the pointer away (issue #2). */
+static HCURSOR shown_cursor(void)
+{
+    if (cursor_hidden) return NULL;
+    if (opt_mousemode == 2 && !look_state && dre_active() && win_on_3d) return LoadCursorA(NULL, IDC_ARROW);   /* pointer mode */
+    return host_cursor ? host_cursor : LoadCursorA(NULL, IDC_ARROW);
+}
 static void cursor_refresh(void)
 {
     if (!hwnd) return;
@@ -639,7 +696,7 @@ static void cursor_refresh(void)
     RECT r;
     GetClientRect(hwnd, &r);
     if (!PtInRect(&r, p)) return;
-    SetCursor(cursor_hidden ? NULL : host_cursor ? host_cursor : LoadCursorA(NULL, IDC_ARROW));
+    SetCursor(shown_cursor());
 }
 
 void win_cursor(int show)
@@ -883,3 +940,4 @@ int win_scale(void)
 
 /* ms since the window was created (test timeline) */
 u32 win_time(void) { return now_ms() - t0; }
+int keys_down_left(void) { return keys[VK_LBUTTON] != 0; }

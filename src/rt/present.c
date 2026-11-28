@@ -25,6 +25,8 @@ int opt_moviecolor = 1;
 int opt_moviefull = 1;     /* movies fill the screen (only the picture, no letterbox) */
 int opt_wide = 0;           /* away missions: 3D in the pillarbox of a wide window */
 int opt_mouselook = 0;      /* away missions: mouse look (Q) */
+int opt_mousemode = 1;      /* Q: 0 look (crosshair in the middle), 1 aim (the weapon follows the mouse), 2 pointer (click things) */
+static u32 mm_notice_ms;    /* the mode just changed: shown for a moment */
 int opt_hud = 0;            /* widescreen panels: 0 = in the middle, 1 = split to the sides (console art between), 2 = compact HUD */
 int present_hud_mode(void);
 static int hud_prev = 0;    /* F3: the layout to go back to from the compact HUD */
@@ -689,7 +691,7 @@ static void draw_compact(UINT cw, UINT ch, int dx, int dy, int dw, int dh, UINT 
             for (int x = 214; x < 434; x += 3) sum = sum * 31 + (pix[y * sw + x] & 0xf0f0f0);
         if (sum != comm_sum) { if (comm_sum) comm_ms = now_ms(); comm_sum = sum; }
     }
-    int comm_on = comm_ms && now_ms() - comm_ms < 5000;
+    int comm_on = (comm_ms && now_ms() - comm_ms < 5000) || inv_open;   /* with the inventory: looting goes through it */
     /* subtitles: the lit columns of the bottom line */
     int sx0 = 640, sx1 = -1;
     if (pix && sw == 640 && sh >= 480)
@@ -712,7 +714,8 @@ static void draw_compact(UINT cw, UINT ch, int dx, int dy, int dw, int dh, UINT 
     draw_weapon(cw, ch, dy, dh);
     /* the frames (an overlay, redrawn when something about it changes) */
     int tick = (int)(now_ms() / 500);
-    int key = (int)cw * 131 + (int)ch * 7 + comm_on * 3 + inv_open * 5 + (tick & 1) * 11;
+    int notice = mm_notice_ms && now_ms() - mm_notice_ms < 2000;
+    int key = (int)cw * 131 + (int)ch * 7 + comm_on * 3 + inv_open * 5 + (tick & 1) * 11 + notice * 17 + opt_mousemode * 19;
     if (key != hud_key || !hud_tex) {
         hud_px = realloc(hud_px, (size_t)cw * ch * 4);
         hud_clear(hud_px, cw, ch, cw);
@@ -721,6 +724,10 @@ static void draw_compact(UINT cw, UINT ch, int dx, int dy, int dw, int dh, UINT 
         if (comm_on) hud_frame(hud_px, cw, ch, cw, cl.comm.x0, cl.comm.y0, cl.comm.x1, cl.comm.y1, 1, "VIEWSCREEN", s, tick, 1);
         if (inv_open) hud_frame(hud_px, cw, ch, cw, cl.inv.x0, cl.inv.y0, cl.inv.x1, cl.inv.y1, 1, "INVENTORY", s, tick, 0);
         else hud_label(hud_px, cw, ch, cw, cl.pwr.x1 + fc, cl.pwr.y0 - 24 * k, "TAB  INVENTORY", s, 1);
+        if (notice) {
+            static const char *mn[3] = { "MOUSE  LOOK", "MOUSE  AIM", "MOUSE  POINTER" };
+            hud_label(hud_px, cw, ch, cw, (int)cw / 2 - 30 * k, dy + dh / 2 + 60 * k, mn[opt_mousemode], s, 0);
+        }
         if (tex_upload(&hud_tex, &hud_tw, &hud_th, cw, ch, hud_px, cw)) hud_key = key;
     }
     if (hud_tex) draw_alpha(hud_tex, hud_tw, hud_th, 0, 0, (float)cw, (float)ch, cw, ch, 0);
@@ -736,8 +743,9 @@ static void draw_compact(UINT cw, UINT ch, int dx, int dy, int dw, int dh, UINT 
     }
 }
 
-/* window.c: what the pointer is on in the compact HUD - 1 the inventory
-   (gx, gy: there in the game's screen), 2 another piece (not the game's), 0 the 3D */
+/* window.c: what the pointer is on in the compact HUD - 1 the inventory,
+   3 the viewscreen (gx, gy: there in the game's screen), 2 another piece
+   (not the game's), 0 the 3D */
 int present_compact_hit(int mx, int my, int *gx, int *gy)
 {
     if (!cl.valid || opt_hud != 2) return 0;
@@ -747,9 +755,14 @@ int present_compact_hit(int mx, int my, int *gx, int *gy)
         *gy = 252 + (my - r.y0) * 208 / (r.y1 - r.y0);
         return 1;
     }
-    Rect pieces[3] = { cl.off, cl.pwr, cl.comm };
-    for (int i = 0; i < 3; i++) {
-        if (i == 2 && !cl.comm_on) continue;
+    r = cl.comm;   /* the viewscreen takes clicks too: looting (a body's things) goes through it */
+    if (cl.comm_on && mx >= r.x0 && mx < r.x1 && my >= r.y0 && my < r.y1) {
+        *gx = 214 + (mx - r.x0) * 220 / (r.x1 - r.x0);
+        *gy = 302 + (my - r.y0) * 158 / (r.y1 - r.y0);
+        return 3;
+    }
+    Rect pieces[2] = { cl.off, cl.pwr };
+    for (int i = 0; i < 2; i++) {
         Rect q = pieces[i];
         int e = 24;
         if (mx >= q.x0 - e && mx < q.x1 + e && my >= q.y0 - e && my < q.y1 + e) return 2;
@@ -907,13 +920,16 @@ void settings_load(void)
     opt_moviefull = ini_int("video", "MovieFill", 1, 0, 1);
     opt_render = ini_int("video", "RenderScale", 4, 1, 4);
     opt_mouselook = ini_int("video", "MouseLook", 0, 0, 1);
+    opt_mousemode = ini_int("video", "MouseMode", opt_mouselook ? 0 : 1, 0, 2);
     opt_wide = ini_int("video", "Widescreen3D", 1, 0, 1);
     opt_hud = ini_int("video", "Panels", 0, 0, 2);
     opt_fov = ini_int("video", "Fov", 90, 90, 120);
     if (getenv(ENV("ASPECT"))) opt_aspect = atoi(getenv(ENV("ASPECT"))) % 3;
     if (getenv(ENV("PANELS"))) opt_hud = atoi(getenv(ENV("PANELS"))) % 3;
     if (getenv(ENV("HUDHIDE")) && atoi(getenv(ENV("HUDHIDE")))) opt_hud = 2;
-    if (getenv(ENV("MOUSELOOK"))) opt_mouselook = atoi(getenv(ENV("MOUSELOOK"))) != 0;
+    if (getenv(ENV("MOUSELOOK"))) opt_mousemode = atoi(getenv(ENV("MOUSELOOK"))) ? 0 : 1;
+    if (getenv(ENV("MOUSEMODE"))) opt_mousemode = atoi(getenv(ENV("MOUSEMODE"))) % 3;
+    opt_mouselook = opt_mousemode == 0;
     if (getenv(ENV("MOVIECOLOR"))) opt_moviecolor = atoi(getenv(ENV("MOVIECOLOR"))) != 0;
     if (getenv(ENV("MOVIEFULL"))) opt_moviefull = atoi(getenv(ENV("MOVIEFULL"))) != 0;
     if (getenv(ENV("FOV"))) opt_fov = atoi(getenv(ENV("FOV")));
@@ -945,6 +961,7 @@ static void settings_save(void)
     put("MovieFill", opt_moviefull);
     put("RenderScale", opt_render);
     put("MouseLook", opt_mouselook);
+    put("MouseMode", opt_mousemode);
     put("Widescreen3D", opt_wide);
     put("Panels", opt_hud);
     put("Fov", opt_fov);
@@ -953,7 +970,7 @@ static void settings_save(void)
 /* ---------------- menu bar ---------------- */
 enum { ID_FILTER = 1000, ID_SHARP = 1010, ID_FXAA = 1020, ID_ASPECT = 1030, ID_WIN = 1040, ID_FULLSCREEN = 1050,
        ID_SHOWFPS = 1051, ID_CONTROLS = 1060, ID_ABOUT = 1061, ID_SCALE = 1070, ID_MOVIECOLOR = 1080, ID_RENDER = 1090, ID_MOVIEFULL = 1081,
-       ID_CLASSIC = 1100, ID_MOUSELOOK = 1101, ID_WIDE = 1102, ID_FOV = 1110, ID_HUD = 1120 };
+       ID_CLASSIC = 1100, ID_MOUSELOOK = 1101, ID_WIDE = 1102, ID_FOV = 1110, ID_HUD = 1120, ID_MMODE = 1130 };
 static HMENU g_menu;
 static WINDOWPLACEMENT wpl = { sizeof wpl };
 
@@ -970,7 +987,7 @@ static void update_checks(void)
     CheckMenuItem(g_menu, ID_SHOWFPS, MF_BYCOMMAND | (opt_showfps ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_WIDE, MF_BYCOMMAND | (opt_wide ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuRadioItem(g_menu, ID_HUD, ID_HUD + 2, ID_HUD + opt_hud, MF_BYCOMMAND);
-    CheckMenuItem(g_menu, ID_MOUSELOOK, MF_BYCOMMAND | (opt_mouselook ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuRadioItem(g_menu, ID_MMODE, ID_MMODE + 2, ID_MMODE + opt_mousemode, MF_BYCOMMAND);
     for (int k = 0; k < 4; k++) CheckMenuItem(g_menu, ID_FOV + k, MF_BYCOMMAND | (opt_fov == 90 + 10 * k ? MF_CHECKED : MF_UNCHECKED));
 }
 
@@ -1030,7 +1047,13 @@ static HMENU build_menu(void)
         }
         AppendMenuW(game, MF_POPUP, (UINT_PTR)fov, L"&Field of view");
     }
-    AppendMenuW(game, MF_STRING, ID_MOUSELOOK, L"&Mouse look	Q");
+    {
+        HMENU mm = CreatePopupMenu();
+        AppendMenuW(mm, MF_STRING, ID_MMODE + 0, L"&Look  (crosshair in the middle)");
+        AppendMenuW(mm, MF_STRING, ID_MMODE + 1, L"&Aim  (the weapon follows the mouse)");
+        AppendMenuW(mm, MF_STRING, ID_MMODE + 2, L"&Pointer  (click things, loot)");
+        AppendMenuW(game, MF_POPUP, (UINT_PTR)mm, L"&Mouse\tQ");
+    }
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)video, L"&Video");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)game, L"&Game");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"Vie&w");
@@ -1072,10 +1095,14 @@ static void set_client_size(int w, int h)
 static const char *controls_text =
     "Mouse: the game's own controls (Stellar Cartography, briefings, space combat panels).\n"
     "Away missions: arrow keys move and turn, the mouse aims and uses.\n"
-    "Mouse look (Game menu, Q): the mouse turns, W/S/A/D move, the left button uses\n"
+    "Mouse (Game menu, Q switches): Look - the crosshair in the middle, the mouse turns;\n"
+    "Aim - the mouse moves the crosshair and the weapon follows; Pointer - an arrow to click things\n"
+    "(left takes / uses what is under it, right uses the item in hand).\n"
+    "In Look: W/S/A/D move, the left button uses\n"
     "the item in hand (fires the phaser), the right button takes what is under the crosshair.\n"
     "F1 (Video menu): widescreen on / off in the away missions.  Video > Panels: in the middle or split to the sides.\n"
-    "F3: the compact HUD on / off (widescreen): the weapon at the bottom, small panels; Tab: inventory.\n"
+    "F3: the compact HUD on / off (widescreen): the weapon at the bottom, small panels; Tab: inventory\n"
+    "and viewscreen (looting: click the things in the viewscreen), Tab again closes them.\n"
     "Esc: skip a movie / open the game's Options menu (save, load, quit).\n\n"
     "Alt+Enter: fullscreen / window.\n"
     "The menu bar (Video, Game, View, Help) is shown in window mode.";
@@ -1087,9 +1114,12 @@ static const char *about_text =
     "Star Trek Generations (c) 1997 MicroProse / Paramount Pictures.";
 
 /* window.c: Q in an away mission */
-void present_toggle_mouselook(void)
+void present_toggle_mouselook(void)   /* Q: look -> aim -> pointer -> look */
 {
-    opt_mouselook = !opt_mouselook;
+    opt_mousemode = (opt_mousemode + 1) % 3;
+    opt_mouselook = opt_mousemode == 0;
+    mm_notice_ms = now_ms();
+    rt_log("mouse mode %d (Q)\n", opt_mousemode);
     settings_save();
     update_checks();
 }
@@ -1099,11 +1129,11 @@ void present_toggle_inventory(void)
 {
     inv_open = !inv_open;
     inv_close_at = 0;
-    if (inv_open) { inv_ml = opt_mouselook; opt_mouselook = 0; }   /* the pointer is needed to pick */
-    else if (inv_ml) { opt_mouselook = 1; inv_ml = 0; }
+    if (inv_open) { inv_ml = opt_mousemode + 1; opt_mousemode = 2; opt_mouselook = 0; }   /* the pointer, to pick */
+    else if (inv_ml) { opt_mousemode = inv_ml - 1; opt_mouselook = opt_mousemode == 0; inv_ml = 0; }
     update_checks();
 }
-void present_inventory_clicked(void) { if (inv_open) inv_close_at = now_ms() + 250; }
+void present_inventory_clicked(void) { }   /* the inventory stays open (looting moves things between it and the viewscreen); Tab closes it */
 void present_toggle_hud(void)
 {
     if (opt_hud == 2) opt_hud = hud_prev == 2 ? 0 : hud_prev;
@@ -1126,6 +1156,7 @@ int present_menu_command(int id)
     else if (id == ID_MOVIECOLOR) opt_moviecolor = !opt_moviecolor;
     else if (id == ID_MOVIEFULL) opt_moviefull = !opt_moviefull;
     else if (id == ID_MOUSELOOK) opt_mouselook = !opt_mouselook;
+    else if (id >= ID_MMODE && id <= ID_MMODE + 2) { opt_mousemode = id - ID_MMODE; opt_mouselook = opt_mousemode == 0; mm_notice_ms = now_ms(); }
     else if (id == ID_WIDE) opt_wide = !opt_wide;
     else if (id >= ID_HUD && id <= ID_HUD + 2) { if (opt_hud != 2) hud_prev = opt_hud; opt_hud = id - ID_HUD; }
     else if (id >= ID_FOV && id < ID_FOV + 4) opt_fov = 90 + 10 * (id - ID_FOV);

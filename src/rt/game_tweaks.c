@@ -89,9 +89,19 @@ u32 rt_ramp_div(u32 *eax, int which)
 int look_take;
 u32 look_take_ms;                 /* when the right button asked */
 static int take_running;          /* the reach below is ours */
+int keys_down_left(void);   /* window.c: the left button held */
 static void player_orig(u32 p)
 {
     void (*orig)(void) = rt_wrap_orig("N_player_update", NULL);
+    /* +0x2e8 locks the hand until the game sees the left button released
+       (43a365) - our take is not the left button, so the release is ours:
+       a moment after the take, else nothing could be taken or used again */
+    static u32 release_at;
+    if (release_at && now_ms() >= release_at) {
+        release_at = 0;
+        if (!(keys_down_left())) { WR32(p + 0x2e8, 0); rt_log("take: hand released\n"); }
+        else release_at = now_ms() + 50;
+    }
     /* a request made while a shot or a reach was still running is dropped
        after a moment - it must not reach out later on its own */
     if (look_take && now_ms() - look_take_ms > 300) { look_take = 0; rt_log("mouse look: take dropped (busy)\n"); }
@@ -105,6 +115,7 @@ static void player_orig(u32 p)
         orig();
         take_running = 0;
         WR32(p + 0x2dc, item);
+        release_at = now_ms() + 250;
         rt_log("mouse look: take (item %08x set aside)\n", item);
         return;
     }
@@ -240,6 +251,15 @@ void N_view_mouse(void)
 {
     int x;
     u32 v = cpu.r[R_ECX];
+    {   /* pointer mode (Q): the weapon stays in the middle, the pointer is for clicking */
+        extern int opt_mousemode;
+        if (opt_mousemode == 2) {
+            WR32(cpu.r[R_ESP] + 4, (u32)((s16)RD16(v + 0x78) / 2));
+            WR32(cpu.r[R_ESP] + 8, (u32)((s16)RD16(v + 0x7a) / 2));
+            rt_wrap_orig("N_view_mouse", NULL)();
+            return;
+        }
+    }
     {   /* test: <ENV>HITFLASH=ms - from then on every 2 s the view's hit flash
            (43199c: palette blended to red, slot 0 of view+0x4a4), as when hit */
         static int on = -1;
@@ -319,7 +339,7 @@ void N_player_update(void)
     static u32 last;
     if (dre_hires_debug && now_ms() - last >= 200) {
         last = now_ms();
-        rt_log("player: speed %d side %d mode %d dt %u heading %04x pitch %d cursor %d,%d pos %.3f %.3f %.3f\n", (s32)RD32(p + 0xf8), (s32)RD32(p + 0x100),
+        rt_log("player: busy %08x speed %d side %d mode %d dt %u heading %04x pitch %d cursor %d,%d pos %.3f %.3f %.3f\n", RD32(p + 0x2e8), (s32)RD32(p + 0xf8), (s32)RD32(p + 0x100),
                (s32)RD32(p + 0x148), RD32(0x546d68), RD16(0x57d9c8), (s32)RD32(0x57d9d4), (s32)RD32(GAME_MOUSE_XY), (s32)RD32(GAME_MOUSE_XY + 4),
                (s32)RD32(0x57d9b8) / 65536.0, (s32)RD32(0x57d9c0) / 65536.0, (s32)RD32(0x57d9bc) / 65536.0);
     }
