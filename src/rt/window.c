@@ -40,8 +40,10 @@ static void di_motion(u32 glp)
 
 /* ---------------- mouse look (Game menu, Q in away missions) ----------------
    The game turns only when its cursor reaches the edge of the view.  With
-   mouse look on, the real pointer is held in the middle of the window and
-   its motion turns and tilts the view directly (game_tweaks.c applies it
+   mouse look on, the real pointer (the game's crosshair cursor) is locked on
+   the centre of the view - clipped to that one pixel, so it never moves and
+   never lags behind a fast turn - and the mouse's own motion (raw input,
+   WM_INPUT) turns and tilts the view directly (game_tweaks.c applies it
    once a frame through the game's own turn / look functions); the game's
    cursor stays on the centre of the view, as a crosshair for firing and
    using.  Off again: the cursor comes back in the middle of the lower screen. */
@@ -54,6 +56,7 @@ static int in_menu_flag(void);
 int mouselook_on(void) { return opt_mouselook && dre_active() && !in_menu_flag(); }
 static void mouselook_update(void);
 static POINT look_centre(void);
+static int look_raw;             /* raw mouse input registered: the pointer is locked, WM_INPUT gives the motion */
 
 /* away missions: W A S D move like the arrow keys (forward, turn left, back,
    turn right) - with mouse look, A and D step sideways (the game's numpad
@@ -426,7 +429,8 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_MOUSEWHEEL: di_mouse_wheel((short)HIWORD(wp)); return 0;
     case WM_CHAR: if (wasd_held || ((wp == 'q' || wp == 'Q') && dre_active())) return 0; wm_key(WM_CHAR, (u32)wp, (u32)lp); return 0;
     case WM_MOUSEMOVE:
-        if (look_state) {   /* mouse look: the motion turns the view, the pointer goes back to the centre */
+        if (look_state) {   /* mouse look: the motion turns the view, the pointer stays on the centre */
+            if (look_raw) return 0;          /* the motion comes as WM_INPUT */
             POINT c = look_centre(), p;
             GetCursorPos(&p);
             if (p.x != c.x || p.y != c.y) { look_dx += p.x - c.x; look_dy += p.y - c.y; SetCursorPos(c.x, c.y); }
@@ -452,6 +456,17 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (LOWORD(lp) == HTCLIENT) { SetCursor(cursor_hidden ? NULL : host_cursor ? host_cursor : LoadCursorA(NULL, IDC_ARROW)); return TRUE; }
         break;
     case WM_SIZE: InvalidateRect(h, NULL, FALSE); return 0;
+    case WM_INPUT:   /* raw mouse motion: mouse look */
+        if (look_state && look_raw) {
+            RAWINPUT ri;
+            UINT sz = sizeof ri;
+            if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
+                ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+                look_dx += ri.data.mouse.lLastX;
+                look_dy += ri.data.mouse.lLastY;
+            }
+        }
+        break;
     case WM_ENTERMENULOOP: in_menu = 1; win_cursor(1); break;
     case WM_EXITMENULOOP: in_menu = 0; win_cursor(!game_cursor_hidden); break;
     }
@@ -538,14 +553,31 @@ u32 win_key_state(int vk) { return keys[vk & 0xff]; }
 
 static int in_menu_flag(void) { return in_menu; }
 
-/* the window's centre on the screen (mouse look holds the pointer there) */
+/* the centre of the 3D view (game 320,126) on the screen: mouse look holds
+   the pointer there - the pointer is the game's crosshair cursor, and
+   clicks / aiming go to that point */
 static POINT look_centre(void)
 {
     RECT r;
     GetClientRect(hwnd, &r);
-    POINT p = { r.right / 2, r.bottom / 2 };
+    int x, y, w, h;
+    dest_rect(r.right, r.bottom, &x, &y, &w, &h);
+    POINT p = { x + (320 * w + w / 2) / 640, y + (126 * h + h / 2) / 480 };
     ClientToScreen(hwnd, &p);
     return p;
+}
+
+/* where the pointer is held: the one pixel on the view's centre (raw
+   input), or the window (motion read from the pointer) */
+static void look_clip_rect(RECT *r)
+{
+    if (look_raw) {
+        POINT c = look_centre();
+        *r = (RECT){ c.x, c.y, c.x + 1, c.y + 1 };
+    } else {
+        GetClientRect(hwnd, r);
+        MapWindowPoints(hwnd, NULL, (POINT *)r, 2);
+    }
 }
 
 /* once a frame: set the pointer lock up or take it down as the mode and
@@ -557,15 +589,27 @@ static void mouselook_update(void)
     if (want) last_on = now_ms();
     /* a loading pause in the away mission is not the end of it */
     else if (look_state && opt_mouselook && !in_menu && now_ms() - last_on < 1500) want = 1;
+    if (look_state && hwnd && !hidden && GetForegroundWindow() == hwnd) {
+        /* keep the lock: Windows drops the clip when the focus goes, and the
+           window may have moved or changed size */
+        RECT want_r, cur;
+        look_clip_rect(&want_r);
+        GetClipCursor(&cur);
+        if (memcmp(&cur, &want_r, sizeof cur)) ClipCursor(&want_r);
+    }
     if (want == look_state) return;
     look_state = want;
     look_dx = look_dy = 0;
     if (want) {
         rt_log("mouse look on\n");
         if (hwnd && !hidden) {
+            if (!look_raw) {
+                RAWINPUTDEVICE rid = { 1, 2, 0, hwnd };   /* generic desktop: mouse */
+                look_raw = RegisterRawInputDevices(&rid, 1, sizeof rid) ? 1 : 0;
+                rt_log("mouse look: raw input %s\n", look_raw ? "on" : "unavailable (pointer motion)");
+            }
             RECT r;
-            GetClientRect(hwnd, &r);
-            MapWindowPoints(hwnd, NULL, (POINT *)&r, 2);
+            look_clip_rect(&r);
             ClipCursor(&r);
             POINT c = look_centre();
             SetCursorPos(c.x, c.y);
@@ -685,7 +729,16 @@ void api_LoadIconA(void) { RET(0x00070000u | (ARG(1) & 0xffff), 2); }
 void api_GetKeyState(void) { u32 s = keys[ARG(0) & 0xff]; RET(s ? 0xff80u : 0, 1); }
 void api_GetAsyncKeyState(void) { u32 s = keys[ARG(0) & 0xff]; RET(s ? 0x8000u : 0, 1); }
 void api_GetKeyboardState(void) { memcpy(MEM + ARG(0), keys, 256); RET(1, 1); }
-void api_GetCursorPos(void) { int x, y; wm_get_cursor(&x, &y); WR32(ARG(0), x); WR32(ARG(0) + 4, y); RET(1, 1); }
+void api_GetCursorPos(void)
+{
+    int x, y;
+    wm_get_cursor(&x, &y);
+    /* mouse look: the pointer is the crosshair on the view's centre - the
+       away mission picks the crosshair or the arrow from this position */
+    if (look_state) { x = 320; y = 126; }
+    WR32(ARG(0), x); WR32(ARG(0) + 4, y);
+    RET(1, 1);
+}
 void api_SetCursorPos(void)
 {
     int gx = (s32)ARG(0), gy = (s32)ARG(1);
