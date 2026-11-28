@@ -176,3 +176,23 @@ void N_sound_playing(void)
         waiting = 0;
     }
 }
+
+/* 430756 (fastcall view): once a frame the away mission picks its cursor -
+   the crosshair (+0x120c) over the 3D view, the arrow (+0x1208) elsewhere -
+   and calls SetCursor only when its choice (+0x1210: 1 / 2) changes.  When
+   a mission starts, the loading screen's cursor can be up while the choice
+   already says crosshair, so it never came back (mouse look: Q twice).  In
+   mouse look the choice is forgotten whenever the cursor shown is not the
+   one it names, and the game sets it again. */
+void N_view_cursor(void)
+{
+    u32 v = cpu.r[R_ECX];
+    int mouselook_locked(void);
+    u32 win_guest_cursor(void);
+    if (v && mouselook_locked()) {
+        u32 st = RD32(v + 0x1210);
+        u32 want = st == 1 ? RD32(v + 0x120c) : st == 2 ? RD32(v + 0x1208) : 0;
+        if (want && win_guest_cursor() != want) WR32(v + 0x1210, 0);
+    }
+    rt_wrap_orig("N_view_cursor", NULL)();
+}

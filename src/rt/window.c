@@ -721,6 +721,8 @@ void win_set_guest_cursor(u32 c)
     host_cursor = (c >= 0x00050000u && c < 0x00060000u) ? res_cursor(c & 0xffff) : c ? LoadCursorA(NULL, IDC_ARROW) : NULL;
     win_cursor(c != 0 && guest_cursor_count >= 0);
 }
+u32 win_guest_cursor(void) { return guest_cursor; }
+int mouselook_locked(void) { return look_state; }
 void api_SetCursor(void) { u32 o = guest_cursor; win_set_guest_cursor(ARG(0)); RET(o, 1); }
 void api_ShowCursor(void) { guest_cursor_count += ARG(0) ? 1 : -1; win_cursor(guest_cursor_count >= 0); RET(guest_cursor_count, 1); }
 /* cursor handles: 0x5xxxx = resource id of sgens.exe, 0x6xxxx = system cursor */
