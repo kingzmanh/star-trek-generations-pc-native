@@ -614,7 +614,11 @@ static void mouselook_update(void)
             POINT c = look_centre();
             SetCursorPos(c.x, c.y);
         }
-        cursor_hidden = 1;
+        /* the pointer stays as the game has it: in the away mission it is
+           the game's crosshair cursor (hiding it here left no crosshair at
+           a mission start, until Q off and on made the game set it again) */
+        cursor_hidden = game_cursor_hidden;
+        cursor_refresh();
     } else {
         rt_log("mouse look off\n");
         if (hwnd && !hidden) ClipCursor(NULL);
