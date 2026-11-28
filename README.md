@@ -30,8 +30,13 @@ engine at 4x (2016x1008). The HUD and pictures stay as drawn, while all 3D geome
 - **Widescreen** – Video > Widescreen (F1): in a wide window the away missions' 3D fills the whole width
   as one picture, the panels stay in their place, and free aim reaches the far sides.
 - **Field of view** – Game > Field of view: 90° (original) to 120°.
-- **Mouse look** – Game > Mouse look (Q): the mouse turns and tilts the view, the crosshair stays in the
-  centre, the left button uses the item in hand, the right button takes what is under the crosshair.
+- **Panels** – Video > Panels (widescreen): in the middle, split to the sides with LCARS console art
+  between them, or a **compact HUD** (F3): the 3D down to the bottom, the horizon in the middle, the weapon
+  at the bottom like in a shooter (bobs, recoils, sways), small LCARS-framed officer and power panels,
+  the viewscreen when someone calls, subtitles at the top, the inventory and viewscreen on Tab.
+- **Mouse modes** – Game > Mouse, Q switches: Look (crosshair in the middle, the mouse turns), Aim (the
+  crosshair and the weapon follow the mouse), Pointer (an arrow to click things and loot). The mouse
+  wheel sets the power.
 - **Jumping, crouching and floating at the 1997 speed** – on modern PCs they ran too fast.
 - **Real higher resolution for the 3D** – Video > 3D quality: 1x–4x (4x default). The
   first-person away missions and the space combat viewscreen are rendered again at that size by the
@@ -60,8 +65,9 @@ from the CD the way the original installer did. Nothing is downloaded. An uninst
 (Apps & features).
 
 **Options** (menu bar of the game window, or `generations.ini` next to the exe):
-Video – Widescreen (F1), 3D quality 1x–4x, Aspect Ratio, Picture (filter, sharpening, FXAA), Full-colour
-movies, Full-screen movies; Game – Field of view, Mouse look (Q); View – Window Size, Fullscreen, Show FPS.
+Video – Widescreen (F1), Panels (in the middle / split / compact HUD, F3), 3D quality 1x–4x, Aspect Ratio,
+Picture (filter, sharpening, FXAA), Full-colour movies, Full-screen movies; Game – Field of view, Mouse
+(Look / Aim / Pointer, Q); View – Window Size, Fullscreen, Show FPS.
 
 ## Status
 
