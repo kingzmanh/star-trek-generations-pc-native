@@ -432,6 +432,12 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (p.x != c.x || p.y != c.y) { look_dx += p.x - c.x; look_dy += p.y - c.y; SetCursorPos(c.x, c.y); }
             return 0;
         }
+        {   /* Windows also sends moves that go nowhere: they are no input for the game */
+            static LPARAM last_lp = -1;
+            static WPARAM last_wp;
+            if (lp == last_lp && wp == last_wp) return 0;
+            last_lp = lp; last_wp = wp;
+        }
         map_mouse(lp, &glp); di_motion(glp); wm_mouse(WM_MOUSEMOVE, (u32)wp, glp & 0xffff, glp >> 16); return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_MBUTTONDOWN: case WM_MBUTTONUP:
         if (look_state) glp = 320u | (126u << 16);   /* mouse look: clicks go to the crosshair */
@@ -502,15 +508,30 @@ int win_pump(int wait)
     return !quit_posted;
 }
 
+/* the pointer image now, if the pointer is over the game picture.  Never by
+   SetCursorPos: Windows answers that with WM_MOUSEMOVE, which goes to the
+   game, whose cursor code calls SetCursor again - an endless stream of
+   messages while the pointer is on the window.  A briefing waits for the
+   queue to be empty before it loads the mission and makes PROCEED live, so
+   PROCEED never flashed until Alt+Tab took the pointer away (issue #2). */
+static void cursor_refresh(void)
+{
+    if (!hwnd) return;
+    POINT p;
+    GetCursorPos(&p);
+    if (WindowFromPoint(p) != hwnd) return;
+    ScreenToClient(hwnd, &p);
+    RECT r;
+    GetClientRect(hwnd, &r);
+    if (!PtInRect(&r, p)) return;
+    SetCursor(cursor_hidden ? NULL : host_cursor ? host_cursor : LoadCursorA(NULL, IDC_ARROW));
+}
+
 void win_cursor(int show)
 {
     if (!in_menu) game_cursor_hidden = !show;
     cursor_hidden = in_menu ? 0 : !show;
-    if (hwnd) {
-        POINT p;
-        GetCursorPos(&p);
-        SetCursorPos(p.x, p.y);   /* re-evaluates WM_SETCURSOR */
-    }
+    cursor_refresh();
 }
 
 u32 win_key_state(int vk) { return keys[vk & 0xff]; }
@@ -570,7 +591,7 @@ static void mouselook_update(void)
             wm_mouse(WM_MOUSEMOVE, 0, 320, 360);
         }
     }
-    if (hwnd) { POINT p; GetCursorPos(&p); SetCursorPos(p.x, p.y); }   /* re-evaluates WM_SETCURSOR */
+    cursor_refresh();
 }
 
 /* ---------------- USER32 natives (queue, cursor, keys) ---------------- */
