@@ -51,6 +51,8 @@ int dre_active(void);
 extern int opt_mouselook;
 int look_dx, look_dy;            /* host pixels of motion not applied yet */
 static int look_state;           /* the lock as it is set up now */
+extern int win_wide_gx, win_wide_gy;   /* the pointer in game coordinates, not clamped */
+static int aim_clamp_x(int gx, int gy);
 static int hidden;
 static int in_menu_flag(void);
 int mouselook_on(void) { return opt_mouselook && dre_active() && !in_menu_flag(); }
@@ -151,9 +153,9 @@ static void script_init(void)
     }
     const char *c = getenv(ENV("CLICK"));
     while (c && *c && nev < 256) {
-        unsigned x, y, ms;
+        int x; unsigned y, ms;   /* x may be outside 0..639: the widescreen sides */
         int used = 0;
-        if (sscanf(c, "%u,%u,%u%n", &x, &y, &ms, &used) < 3) break;
+        if (sscanf(c, "%d,%u,%u%n", &x, &y, &ms, &used) < 3) break;
         c += used;
         int kind = 1;
         if (c[0] == ',' && c[1] == 'r') { kind = 2; c += 2; }   /* "x,y,ms,r": right button */
@@ -198,6 +200,10 @@ static void script_poll(void)
             e->done = 1;
             if (e->kind == 0) key_event(e->a, 1);
             else {   /* a click: move there, press 300 ms later, release after the hold */
+                win_wide_gx = (int)e->a; win_wide_gy = (int)e->b;
+                if ((int)e->a < 0) e->a = 0;
+                if ((int)e->a > 639) e->a = 639;
+                e->a = (u32)aim_clamp_x((int)e->a, (int)e->b);
                 di_motion(e->a | (e->b << 16));
                 wm_mouse(WM_MOUSEMOVE, 0, e->a, e->b);
             }
@@ -388,6 +394,22 @@ void present_frame32(const u32 *pix, int w, int h)
 }
 
 /* ---------------- host window ---------------- */
+int win_wide_gx = -100000;   /* the pointer's game x, not clamped (the widescreen sides) */
+int win_wide_gy;
+/* widescreen 3D, free aim: beside the view (the wide sides, and the 4:3
+   screen's own columns left and right of it, 3D too now) the game gets the
+   view's edge, so the view keeps the crosshair and the clicks; the aim
+   itself goes out to the real place (game_tweaks.c wide_aim) */
+int dre_view_rect(int *l, int *t, int *r, int *b);
+static int aim_clamp_x(int gx, int gy)
+{
+    int l, t, r, b;
+    if (!look_state && dre_view_rect(&l, &t, &r, &b) && gy >= t && gy < b) {
+        if (gx < l) gx = l;
+        if (gx >= r) gx = r - 1;
+    }
+    return gx;
+}
 static int map_mouse(LPARAM lp, u32 *out)
 {
     RECT r;
@@ -396,10 +418,13 @@ static int map_mouse(LPARAM lp, u32 *out)
     dest_rect(r.right, r.bottom, &x, &y, &w, &h);
     int mx = (short)LOWORD(lp), my = (short)HIWORD(lp);
     int gx = w ? (mx - x) * 640 / w : 0, gy = h ? (my - y) * 480 / h : 0;
+    win_wide_gx = w ? (int)((mx - x) * 640 + (mx < x ? -(w - 1) : 0)) / w : 0;
     if (gx < 0) gx = 0;
     if (gx > 639) gx = 639;
     if (gy < 0) gy = 0;
     if (gy > 479) gy = 479;
+    win_wide_gy = gy;
+    gx = aim_clamp_x(gx, gy);
     *out = (u32)gx | ((u32)gy << 16);
     return mx >= x && mx < x + w && my >= y && my < y + h;
 }

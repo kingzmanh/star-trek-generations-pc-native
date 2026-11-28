@@ -199,6 +199,70 @@ void N_world_step(void)
 
 /* 43ad04 (fastcall): the away-mission player's controls, once a frame -
    STG_DREDEBUG logs the forward / sideways speed */
+/* widescreen, free aim: the game only knows its 640 screen and its view
+   (504 wide in it); window.c gives the game the view's edge while the
+   pointer is beside it, and the view's mouse point goes out to the pointer:
+   +0xd8 (the shot reads it, 4597f0) and the x handed to the view's mouse
+   handler 4310b8 (the weapon's place +0xc0).  In 4:3 nothing changes. */
+static int wide_view_x(int *vx)
+{
+    extern int win_wide_gx, win_wide_gy;
+    int dre_view_rect(int *l, int *t, int *r, int *b), dre_wide_ext(void), mouselook_locked(void);
+    int l, t, r, b, ext = dre_wide_ext();
+    if (mouselook_locked() || !dre_view_rect(&l, &t, &r, &b)) return 0;
+    int wx = win_wide_gx, wy = win_wide_gy;
+    if (wy < t || wy >= b || (wx >= l && wx < r)) return 0;   /* in the view itself, or down at the panels */
+    if (wx < -ext) wx = -ext;
+    if (wx > 639 + ext) wx = 639 + ext;
+    *vx = wx - l;
+    return 1;
+}
+static void wide_aim(u32 p)
+{
+    u32 v = RD32(p + 0x274);
+    int x;
+    if (!v || !wide_view_x(&x)) return;
+    WR32(v + 0xd8, (u32)x);
+    static u32 last;
+    extern int dre_hires_debug;
+    if (dre_hires_debug && now_ms() - last >= 200) {
+        last = now_ms();
+        rt_log("wide aim: view x %d\n", x);
+    }
+}
+/* 4310b8: the view's mouse handler (x, y in the view) sets the weapon's
+   place (+0xc0 = w/2 + 140 (x - w/2) / (w/2)).  The game draws the weapon
+   into the view's own picture, so past the view's edges it would be cut
+   off: beside the view the weapon goes on from where the original stops to
+   the view's edge (fully seen) as the pointer goes out to the window's edge. */
+#define WEAPON_HALF 60
+void N_view_mouse(void)
+{
+    int x;
+    u32 v = cpu.r[R_ECX];
+    int in = wide_view_x(&x);
+    rt_wrap_orig("N_view_mouse", NULL)();
+    if (!in) return;
+    extern int win_wide_gx;
+    int dre_view_rect(int *l, int *t, int *r, int *b), dre_wide_ext(void);
+    int l, t, r, b, ext = dre_wide_ext();
+    dre_view_rect(&l, &t, &r, &b);
+    int w = (s16)RD16(v + 0x78), hw = w / 2;
+    if (hw < WEAPON_HALF + 140) return;
+    int c;
+    if (x < 0) {
+        int span = l + ext, d = -x > span ? span : -x;
+        int c0 = hw - 140, cm = WEAPON_HALF;
+        c = c0 - (c0 - cm) * d / (span ? span : 1);
+    } else {
+        int span = 640 + ext - r, d = x - (w - 1) > span ? span : x - (w - 1);
+        int c0 = hw + 140, cm = w - WEAPON_HALF;
+        c = c0 + (cm - c0) * d / (span ? span : 1);
+    }
+    WR32(v + 0xc0, (u32)c);
+    WR32(v + 0xd8, (u32)x);
+}
+
 void N_player_update(void)
 {
     u32 p = cpu.r[R_ECX];
@@ -220,6 +284,7 @@ void N_player_update(void)
         const char *f = getenv(ENV("PFLAGS"));
         if (f) WR8(p + 0x1e4, RD8(p + 0x1e4) | (u8)strtoul(f, NULL, 16));
     }
+    wide_aim(p);
     player_orig(p);
     look_apply();
     {   /* test: <ENV>JUMPLOG - every frame: time, eye height, crouch / jump terms, vertical speed */

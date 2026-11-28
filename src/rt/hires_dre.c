@@ -351,13 +351,24 @@ void N_dre_render(void)
 /* 4bc740 (fastcall x, y): the screen point DRE picks / aims at (phaser
    fire, using things).  The game gives it in its own 1x view coordinates;
    DRE's screen is N x (and wider) - aim at the centre of the same N x N block. */
+int dre_wide_ext(void) { return wide_ext; }
+/* widescreen 3D on screen now: the view's place in the 640x480 screen */
+int dre_view_rect(int *l, int *t, int *r, int *b)
+{
+    if (wide_ext <= 0 || !base_w || !dre_active()) return 0;
+    *l = (640 - base_w) / 2; *t = dst_y > 0 ? dst_y : 0;
+    *r = *l + base_w; *b = *t + base_h;
+    return 1;
+}
+
 void N_dre_pick(void)
 {
     int n = set_n;
     if (dre_hires_debug) rt_log("dre pick: type %u at %d,%d\n", RD32(0x552164), (s32)cpu.r[R_ECX], (s32)cpu.r[R_EDX]);
     if (n > 1) {
         s32 x = (s32)cpu.r[R_ECX], y = (s32)cpu.r[R_EDX];
-        if (x >= 0) cpu.r[R_ECX] = (u32)(x * n + n / 2 + view_x0);
+        /* widescreen: the aim can be beyond the 4:3 view, into the sides */
+        if (x >= 0 || (wide_ext > 0 && x >= -(view_x0 / n))) cpu.r[R_ECX] = (u32)(x * n + n / 2 + view_x0);
         if (y >= 0) cpu.r[R_EDX] = (u32)(y * n + n / 2);
     }
     rt_wrap_orig("N_dre_pick", NULL)();
