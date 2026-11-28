@@ -111,6 +111,14 @@ void N_player_update(void)
     }
 }
 
+/* 46233f: a briefing's PROCEED flashes (its bleep) - the first few logged */
+void N_brief_flash(void)
+{
+    static int n;
+    if (n < 3) rt_log("briefing: PROCEED flash %d\n", ++n);
+    rt_wrap_orig("N_brief_flash", NULL)();
+}
+
 /* 4d6b16(sound): is it still playing? */
 void N_sound_playing(void)
 {

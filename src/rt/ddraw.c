@@ -496,14 +496,6 @@ static void s_BltFast(void)
         if (dbg < 0) dbg = getenv(ENV("FILLDEBUG")) != NULL;
         if (dbg) rt_log("bltfast to %d,%d from %08x %d,%d %dx%d flags %x src %dx%d ck %d %x-%x bpp %d pitch %d from %08x\n", (s32)ARG(1), (s32)ARG(2), s->mem, sx, sy, w, h,
                         ARG(5), s->w, s->h, s->ck_on, s->ck_lo, s->ck_hi, s->bpp, s->pitch, RD32(cpu.r[R_ESP]));
-        static int dumped;
-        if (dbg && s->w == 83 && s->h == 38 && !dumped) {   /* TEMP: the Proceed button frames */
-            dumped = 1;
-            char p[700];
-            snprintf(p, sizeof p, "%s/shots/proceed_src.raw", rt_exe_dir);
-            FILE *f = fopen(p, "wb");
-            if (f) { fwrite(MEM + s->mem, 1, (size_t)s->pitch * s->h, f); fclose(f); }
-        }
     }
     blit(d, (s32)ARG(1), (s32)ARG(2), s, sx, sy, w, h, (ARG(5) & 1) && s->ck_on);
     if (d == primary) present();

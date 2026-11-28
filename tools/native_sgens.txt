@@ -19,3 +19,4 @@
 494d18 N_sp_frame wrap
 4622c6 N_brief_ready wrap
 43ad04 N_player_update wrap
+46233f N_brief_flash wrap

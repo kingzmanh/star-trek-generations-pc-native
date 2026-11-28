@@ -403,8 +403,11 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_ERASEBKGND: return 1;
     case WM_CLOSE: wm_close(); return 0;
     case WM_ACTIVATEAPP:   /* the game pauses when it loses focus (hidden test runs: never) */
+        rt_log("host: app %s at %u ms\n", wp ? "activated" : "deactivated", now_ms() - t0);
         if (!hidden) wm_activate_app(wp ? 1 : 0);
         return 0;
+    case WM_SETFOCUS: rt_log("host: focus in at %u ms\n", now_ms() - t0); break;
+    case WM_KILLFOCUS: rt_log("host: focus out at %u ms\n", now_ms() - t0); break;
     case WM_SYSKEYDOWN:
         if (wp == VK_RETURN) { present_set_fullscreen(!opt_fullscreen); return 0; }   /* Alt+Enter */
         break;
