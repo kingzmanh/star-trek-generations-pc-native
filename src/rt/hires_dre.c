@@ -22,6 +22,7 @@
 #define HR_SIDE_R 0x42000000u
 static int wide_ext;                /* widescreen: base pixels beyond each side of the 640 frame this frame */
 static u32 side_hr;                 /* the horizon row (N x) the sides were rendered with, 16.16 */
+static int side_h;                  /* the sides' rows (N x): tall, down to the screen's bottom */
 
 static int base_w, base_h, base_flip, set_n = 1;   /* the game's own DRE size, the N it was set to */
 static u32 lo_buf, lo_pitch;                       /* this frame's 1x buffer */
@@ -57,8 +58,30 @@ static int want_n(void)
    vertices scaled to those planes and its output scaled back.  4b4e10
    ("use") reads 57d840 as the screen centre - it gets the original. */
 static u32 proj_orig[8];          /* the values setsize made (90 degrees) */
-static const u32 proj_addr[8] = { 0x57d840u, 0x57bee0u, 0x57bec0u, 0x57bed8u, 0x575ec4u, 0x575ed4u, 0x575ec8u, 0x575eccu };
 static double proj_f, proj_t = 1.0;   /* this frame's focal length (pixels), tan(fov / 2) */
+/* Widescreen: the turned side views also fill the screen below the view
+   (beside the panels), so the engine is set up for a screen twice as tall
+   (tall_h rows, its row tables sized for that) and each render is told its
+   own height: the normal view the original one, the sides tall - same
+   focal length, the horizon on the same row.  The values setsize derives
+   from the height: */
+static const u32 hdep_addr[7] = { 0x57bed0u, 0x57aa6cu, 0x57bec4u, 0x57aeb0u, 0x57bed8u, 0x575ec8u, 0x575eccu };
+static u32 hdep_norm[7];          /* for the original height */
+static int tall_h;                /* rows the engine is sized for (0: the original only) */
+static int tall_now;              /* this render is a tall one */
+static void proj_apply(void);
+static void set_height(int tall)
+{
+    if (!tall_h) return;
+    if (!tall) { proj_apply(); return; }   /* the original height, this field of view */
+    tall_now = 1;
+    int H = base_h * set_n;
+    double f = proj_f, h2 = H * 0.5;
+    WR32(0x57bed0u, (u32)tall_h);
+    WR32(0x57aa6cu, (u32)tall_h << 16);
+    WR32(0x575eccu, (u32)(s32)(-(tall_h - h2 - 0.5) / f * 65536.0));   /* the bottom edge, further down */
+}
+static const u32 proj_addr[8] = { 0x57d840u, 0x57bee0u, 0x57bec0u, 0x57bed8u, 0x575ec4u, 0x575ed4u, 0x575ec8u, 0x575eccu };
 static int proj_fov = 90;
 static void proj_apply(void)
 {
@@ -66,6 +89,8 @@ static void proj_apply(void)
     int fov = opt_fov < 90 ? 90 : opt_fov > 120 ? 120 : opt_fov;
     double W = base_w * set_n, H = base_h * set_n;
     if (!proj_orig[0]) return;
+    if (tall_h) for (int i = 0; i < 7; i++) WR32(hdep_addr[i], hdep_norm[i]);
+    tall_now = 0;
     if (fov == 90) {
         for (int i = 0; i < 8; i++) WR32(proj_addr[i], proj_orig[i]);
         proj_f = W * 0.5; proj_t = 1.0;
@@ -92,21 +117,26 @@ void N_dre_clip(void)
 {
     void (*orig)(void) = rt_wrap_orig("N_dre_clip", NULL);
     u32 in = cpu.r[R_ECX], cnt = cpu.r[R_EDX], out = ARG(0);
-    if (proj_t == 1.0 || cnt > 64) { orig(); return; }
+    /* the screen's edges as slopes: across tan(fov / 2), down (a tall
+       render reaches further than 45 degrees below) */
+    double ty = (s32)RD32(0x575ecc) / -65536.0, tt = (s32)RD32(0x575ec8) / 65536.0;
+    if (tt > ty) ty = tt;
+    if (ty < 1.0) ty = 1.0;
+    if ((proj_t == 1.0 && ty == 1.0) || cnt > 64) { orig(); return; }
     s32 save[64][2];
-    double k = 1.0 / proj_t;
+    double kx = 1.0 / proj_t, ky = 1.0 / ty;
     for (u32 i = 0; i < cnt; i++) {
         u32 v = in + i * 16;
         save[i][0] = (s32)RD32(v); save[i][1] = (s32)RD32(v + 4);
-        WR32(v, (u32)(s32)floor(save[i][0] * k + 0.5));
-        WR32(v + 4, (u32)(s32)floor(save[i][1] * k + 0.5));
+        WR32(v, (u32)(s32)floor(save[i][0] * kx + 0.5));
+        WR32(v + 4, (u32)(s32)floor(save[i][1] * ky + 0.5));
     }
     orig();
     s32 n = (s32)cpu.r[R_EAX];
     for (s32 i = 0; i < n && i < 128; i++) {
         u32 v = out + (u32)i * 16;
         WR32(v, (u32)(s32)floor((s32)RD32(v) * proj_t + 0.5));
-        WR32(v + 4, (u32)(s32)floor((s32)RD32(v + 4) * proj_t + 0.5));
+        WR32(v + 4, (u32)(s32)floor((s32)RD32(v + 4) * ty + 0.5));
     }
     for (u32 i = 0; i < cnt; i++) { WR32(in + i * 16, (u32)save[i][0]); WR32(in + i * 16 + 4, (u32)save[i][1]); }
 }
@@ -228,9 +258,38 @@ void N_dre_setsize(void)
         WR32(sp + 4, (u32)(base_w * n));
         WR32(sp + 8, (u32)(base_h * n));
     }
-    orig();
-    for (int i = 0; i < 8; i++) proj_orig[i] = RD32(proj_addr[i]);
+    tall_h = 0;
+    tall_now = 0;
+    if (n > 1 && !base_flip && !getenv(ENV("NOTALL"))) {   /* test: <ENV>NOTALL = the sides only as tall as the view */
+        /* once with the original size (its height's values), then again
+           twice as tall: the row tables have room for the tall renders */
+        u32 sp = cpu.r[R_ESP], ra = RD32(sp), a2 = ARG(2);
+        guest_call_fn(orig, 3, (u32)(base_w * n), (u32)(base_h * n), a2);
+        for (int i = 0; i < 7; i++) hdep_norm[i] = RD32(hdep_addr[i]);
+        for (int i = 0; i < 8; i++) proj_orig[i] = RD32(proj_addr[i]);
+        WR32(sp + 8, (u32)(base_h * n * 2));
+        (void)ra;
+        orig();
+        tall_h = base_h * n * 2;
+        for (int i = 0; i < 7; i++) WR32(hdep_addr[i], hdep_norm[i]);
+        for (int i = 0; i < 8; i++) WR32(proj_addr[i], proj_orig[i]);
+    } else {
+        orig();
+        for (int i = 0; i < 8; i++) proj_orig[i] = RD32(proj_addr[i]);
+    }
     proj_fov = 90; proj_t = 1.0; proj_f = base_w * set_n * 0.5;
+}
+
+/* 4c2f50: the backdrop (space, sky), centred on the screen's rows - in a
+   tall render on the original screen's, so it joins the normal view */
+void N_dre_backdrop(void)
+{
+    void (*orig)(void) = rt_wrap_orig("N_dre_backdrop", NULL);
+    if (!tall_now) { orig(); return; }
+    u32 off = RD32(0x579f94);
+    WR32(0x579f94, off + (u32)((tall_h - base_h * set_n) / 2));
+    orig();
+    WR32(0x579f94, off);
 }
 
 /* 4b5a90(buffer, pitch): render a frame */
@@ -273,28 +332,39 @@ void N_dre_render(void)
         int present_pillar_640(void);
         int ext = opt_wide ? present_pillar_640() : 0;
         if (ext > 0) {
-            VirtualAlloc(MEM + HR_SIDE_L, (size_t)W * H + 0x10000, MEM_COMMIT, PAGE_READWRITE);
-            VirtualAlloc(MEM + HR_SIDE_R, (size_t)W * H + 0x10000, MEM_COMMIT, PAGE_READWRITE);
+            int Hs = tall_h ? tall_h : H;            /* the sides go down to the screen's bottom */
+            VirtualAlloc(MEM + HR_SIDE_L, (size_t)W * Hs + 0x10000, MEM_COMMIT, PAGE_READWRITE);
+            VirtualAlloc(MEM + HR_SIDE_R, (size_t)W * Hs + 0x10000, MEM_COMMIT, PAGE_READWRITE);
             u16 head = RD16(0x57d9c8);
             u32 sinv = RD32(0x57d9cc), cosv = RD32(0x57d9d0);
-            u32 pick = RD32(0x552164), counter = RD32(0x57d83c), overlay = RD32(0x57d834);
+            u32 posx = RD32(0x57d9b8), posz = RD32(0x57d9c0);
+            u32 pick = RD32(0x552164), counter = RD32(0x57d83c);
             WR32(0x552164, 0);           /* no aiming / using in these */
-            WR32(0x57d834, 0);           /* no weapon overlay */
+            set_height(1);
             for (int side = 0; side < 2; side++) {
                 u16 h = (u16)(head + (side ? -0x2000 : 0x2000));   /* heading down = turning right */
                 u32 e = RD32(0x55215c) + ((h >> 4) & 0xfff8u);     /* 4b5340: sin / cos from the table */
                 WR16(0x57d9c8, h);
                 WR32(0x57d9cc, RD32(e));
                 WR32(0x57d9d0, RD32(e + 4));
+                /* the eye is one unit behind the position along the heading
+                   (pos - (cos, sin)): turned, it would move - near things
+                   would not join the view.  The position moves instead, so
+                   the eye stays where it is. */
+                WR32(0x57d9b8, posx - cosv + RD32(e + 4));
+                WR32(0x57d9c0, posz - sinv + RD32(e));
                 guest_call_fn(orig, 2, side ? HR_SIDE_R : HR_SIDE_L, (u32)W);
                 WR32(0x57d83c, counter);
             }
+            set_height(0);
+            WR32(0x57d9b8, posx);
+            WR32(0x57d9c0, posz);
             WR16(0x57d9c8, head);
             WR32(0x57d9cc, sinv);
             WR32(0x57d9d0, cosv);
             WR32(0x552164, pick);
-            WR32(0x57d834, overlay);
             wide_ext = ext;
+            side_h = Hs;
             side_hr = RD32(0x57d9d8);
         }
     }
@@ -302,6 +372,23 @@ void N_dre_render(void)
     WR32(sp + 4, HR_BUF);
     WR32(sp + 8, (u32)W);
     orig();
+    {   /* test: <ENV>DUMPDRE=ms - the N x view and the turned side views as raw 8-bit files */
+        static int done;
+        const char *d = getenv(ENV("DUMPDRE"));
+        extern u32 win_time(void);
+        if (d && !done && wide_ext > 0 && win_time() >= (u32)atoi(d)) {
+            done = 1;
+            char path[700];
+            const u32 bufs[3] = { HR_BUF, HR_SIDE_L, HR_SIDE_R };
+            const int rows[3] = { H, side_h, side_h };
+            for (int i = 0; i < 3; i++) {
+                snprintf(path, sizeof path, "%s/shots/dre_%d_%dx%d.raw", rt_exe_dir, i, W, rows[i]);
+                FILE *f = fopen(path, "wb");
+                if (f) { fwrite(MEM + bufs[i], 1, (size_t)W * rows[i], f); fclose(f); }
+            }
+            rt_log("dre dump: heading %04x pitch tan %08x f %.3f\n", RD16(0x57d9c8), RD32(0x57d9d8), proj_f);
+        }
+    }
     /* the game's 1x picture: centre sample of every block */
     for (int y = 0; y < base_h; y++) {
         const u8 *s = MEM + HR_BUF + (u32)((y * n + n / 2) * W) + n / 2;
@@ -412,37 +499,61 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
            cx + f X'/Z', rows around the horizon scaled by 1/Z'. */
         static u32 *wl;
         int ext = wide_ext, Wl = (640 + 2 * ext) * n, ox = (ext + dst_x) * n;
-        wl = realloc(wl, (size_t)Wl * H * 4);
+        /* tall sides: the layer is the whole screen height, the panels go to
+           the sides over it (present.c) and the 3D fills the rest - also
+           over the game's own side bars and below the view */
+        int split = side_h > H;
+        int Hl = split ? 480 * n : H, oy = split ? dst_y * n : 0;   /* layer row of the view's first row */
+        wl = realloc(wl, (size_t)Wl * Hl * 4);
         double f = proj_f > 0 ? proj_f : W * 0.5, cx = W * 0.5 - 0.5, cy = H * 0.5 - 0.5, r2 = sqrt(0.5);
         double hr = cy - f * ((s32)side_hr / 65536.0);
-        static int *col_u, *col_side; static double *col_iz; static int cols;
+        /* per column: where in which turned view, and the row mapping
+           v = hr - (hr - y) / Z' as a + y * b in 16.16 */
+        static const u8 **col_src; static s64 *col_a, *col_b; static int cols;
         if (cols != Wl) {
-            col_u = realloc(col_u, Wl * sizeof *col_u); col_side = realloc(col_side, Wl * sizeof *col_side);
-            col_iz = realloc(col_iz, Wl * sizeof *col_iz); cols = Wl;
+            col_src = realloc(col_src, Wl * sizeof *col_src);
+            col_a = realloc(col_a, Wl * sizeof *col_a); col_b = realloc(col_b, Wl * sizeof *col_b); cols = Wl;
         }
         for (int lc = 0; lc < Wl; lc++) {
             int fx = lc / n - ext;                        /* 640 frame column */
-            col_side[lc] = 0;
-            if (fx >= 0 && fx < 640) continue;            /* the game's picture there */
+            col_src[lc] = NULL;
+            if (!split && fx >= 0 && fx < 640) continue;  /* the game's picture there */
             double X = (lc - ox - cx) / f, Xp, Zp;
-            if (X >= 0) { Xp = (X - 1) * r2; Zp = (X + 1) * r2; col_side[lc] = 2; }
-            else { Xp = (X + 1) * r2; Zp = (1 - X) * r2; col_side[lc] = 1; }
-            col_u[lc] = (int)floor(cx + f * Xp / Zp + 0.5);
-            col_iz[lc] = 1.0 / Zp;
-            if (col_u[lc] < 0 || col_u[lc] >= W) col_side[lc] = 0;
+            int right = X >= 0;
+            if (right) { Xp = (X - 1) * r2; Zp = (X + 1) * r2; }
+            else { Xp = (X + 1) * r2; Zp = (1 - X) * r2; }
+            int u = (int)floor(cx + f * Xp / Zp + 0.5);
+            if (u < 0 || u >= W) continue;
+            double iz = 1.0 / Zp;
+            col_src[lc] = MEM + (right ? HR_SIDE_R : HR_SIDE_L) + u;
+            col_a[lc] = (s64)floor((hr - hr * iz + 0.5) * 65536.0);
+            col_b[lc] = (s64)floor(iz * 65536.0 + 0.5);
         }
-        for (int y = 0; y < H; y++) {
-            u32 *o = wl + (size_t)y * Wl;
+        /* under the panels (split: drawn over it) nothing is needed */
+        int p_top = 252 * n, p_bot = 460 * n;
+        int pl_end = 207 * n, pr_start = Wl - (640 - 434) * n;
+        int pm0 = (ext + 207) * n, pm1 = (ext + 434) * n;
+        const u32 blank = split ? 0xff000000u : 0;
+        for (int lr = 0; lr < Hl; lr++) {
+            u32 *o = wl + (size_t)lr * Wl;
+            int y = lr - oy;                              /* row in the view (N x) */
+            int in_view = y >= 0 && y < H;
+            int under = split && lr >= p_top && lr < p_bot;
             for (int lc = 0; lc < Wl; lc++) {
-                int u = lc - ox;
-                if (u >= 0 && u < W) { o[lc] = layer[(size_t)y * W + u]; continue; }
-                if (!col_side[lc]) { o[lc] = 0; continue; }
-                int v = (int)floor(hr - (hr - y) * col_iz[lc] + 0.5);
-                if (v < 0 || v >= H) { o[lc] = 0xff000000u; continue; }
-                o[lc] = argb[RD8((col_side[lc] == 1 ? HR_SIDE_L : HR_SIDE_R) + (u32)(v * W + col_u[lc]))];
+                if (in_view && lc == ox) {                /* the game's view: as it is */
+                    memcpy(o + lc, layer + (size_t)y * W, (size_t)W * 4);
+                    lc += W - 1;
+                    continue;
+                }
+                if (under && (lc < pl_end || lc >= pr_start || (lc >= pm0 && lc < pm1))) { o[lc] = 0xff000000u; continue; }
+                const u8 *src = col_src[lc];
+                if (!src) { o[lc] = blank; continue; }
+                s64 v = (col_a[lc] + (s64)y * col_b[lc]) >> 16;
+                o[lc] = (u64)v < (u64)side_h ? argb[src[(size_t)v * W]] : 0xff000000u;
             }
         }
-        hires_layer = (HiresLayer){ wl, Wl, H, -ext, dst_y, 640 + 2 * ext, base_h, 1 };
+        if (split) hires_layer = (HiresLayer){ wl, Wl, Hl, -ext, 0, 640 + 2 * ext, 480, 1, 1 };
+        else hires_layer = (HiresLayer){ wl, Wl, H, -ext, dst_y, 640 + 2 * ext, base_h, 1, 0 };
     }
     static int shot_done;
     const char *hs = getenv(ENV("HRSHOT"));

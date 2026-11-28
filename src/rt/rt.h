@@ -113,7 +113,7 @@ int thr_wait_handle(u32 h, u32 ms);   /* 1 = signalled (acquired), 0 = timeout *
 
 /* an N x layer of live 3D drawn over part of the presented frame:
    pix = w x h ARGB (alpha 0 = keep the frame), over rectangle x,y,rw,rh of the frame */
-typedef struct { const u32 *pix; int w, h; int x, y, rw, rh; int valid; } HiresLayer;
+typedef struct { const u32 *pix; int w, h; int x, y, rw, rh; int valid; int split; } HiresLayer;   /* split: widescreen layout, the panels go to the sides (present.c) */
 extern HiresLayer hires_layer;
 
 /* registry (registry.c) */

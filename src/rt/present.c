@@ -325,6 +325,35 @@ static void blit(IDirect3DTexture9 *src, UINT sw, UINT sh, IDirect3DPixelShader9
     IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, q, 16);
 }
 
+/* part of a texture (u0..u1, v0..v1 of it) into a viewport */
+static void blit_part(IDirect3DTexture9 *src, UINT sw, UINT sh, IDirect3DPixelShader9 *ps, D3DVIEWPORT9 vp, int linear,
+                      float u0, float v0, float u1, float v1)
+{
+    IDirect3DDevice9_SetViewport(dev, &vp);
+    float hp[4] = {-1.0f / vp.Width, 1.0f / vp.Height, 0, 0};
+    float ts[4] = {(float)sw, (float)sh, 1.0f / sw, 1.0f / sh};
+    IDirect3DDevice9_SetVertexShaderConstantF(dev, 0, hp, 1);
+    IDirect3DDevice9_SetPixelShaderConstantF(dev, 1, ts, 1);
+    IDirect3DDevice9_SetPixelShader(dev, ps);
+    IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)src);
+    IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MINFILTER, linear ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+    IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MAGFILTER, linear ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+    float q[4][4] = {{-1, 1, u0, v0}, {1, 1, u1, v0}, {-1, -1, u0, v1}, {1, -1, u1, v1}};
+    IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, q, 16);
+}
+
+/* Widescreen layout (Game > Widescreen 3D, away missions): the 3D fills the
+   whole wide window and the panel row of the 640x480 screen is split - the
+   officer panel to the far left, the inventory to the far right, the phaser
+   bar / viewscreen and the subtitle line stay in the middle.  Rectangles in
+   the 640x480 screen: */
+#define HUD_TOP 252
+#define HUD_BOTTOM 460
+#define HUD_LEFT_END 207       /* officer panel: x 0..207 */
+#define HUD_RIGHT_START 434    /* inventory: x 434..640 */
+static int split_ext = -1;     /* the layout on the screen now: 640-frame pixels each side moved out, -1 = none */
+int present_split_ext(void) { return split_ext; }
+
 /* where the 640x480 picture goes in a cw x ch client area */
 static int pic_w = 640, pic_h = 480;   /* shape of the picture being shown (a filling movie: 2:1) */
 /* hires_dre.c: how far the pillarbox reaches on each side now, in 640-frame
@@ -403,6 +432,7 @@ int present_rgb(const u32 *pix, int sw, int sh)
     if (FAILED(IDirect3DDevice9_GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &bb))) return 1;
     IDirect3DDevice9_BeginScene(dev);
     D3DRECT all = {0, 0, (LONG)cw, (LONG)ch};
+    split_ext = -1;
     if (vs_blit && ps_copy && up_surf) {
         IDirect3DDevice9_SetVertexShader(dev, vs_blit);
         IDirect3DDevice9_SetVertexDeclaration(dev, blit_decl);
@@ -463,6 +493,24 @@ int present_rgb(const u32 *pix, int sw, int sh)
             IDirect3DDevice9_SetRenderState(dev, D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
             blit(ov_tex, ov_w, ov_h, ps_alpha, vo, 1);
             IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHABLENDENABLE, FALSE);
+            if (hires_layer.split && up_tex) {
+                /* the panels over the 3D: officer far left, inventory far
+                   right, the middle and the subtitle line in place */
+                struct { int sx0, sy0, sx1, sy1, wx0; } part[4] = {
+                    { 0, HUD_TOP, HUD_LEFT_END, HUD_BOTTOM, 0 },
+                    { HUD_RIGHT_START, HUD_TOP, 640, HUD_BOTTOM, (int)cw - (640 - HUD_RIGHT_START) * dw / 640 },
+                    { HUD_LEFT_END, HUD_TOP, HUD_RIGHT_START, HUD_BOTTOM, dx + HUD_LEFT_END * dw / 640 },
+                    { 0, HUD_BOTTOM, 640, 480, dx },
+                };
+                for (int i = 0; i < 4; i++) {
+                    int wy0 = dy + part[i].sy0 * dh / 480, wy1 = dy + part[i].sy1 * dh / 480;
+                    int ww = (part[i].sx1 - part[i].sx0) * dw / 640;
+                    D3DVIEWPORT9 vp = {(DWORD)part[i].wx0, (DWORD)wy0, (DWORD)ww, (DWORD)(wy1 - wy0), 0, 1};
+                    blit_part(up_tex, uw, uh, ps_copy, vp, 1, part[i].sx0 / 640.0f, part[i].sy0 / 480.0f,
+                              part[i].sx1 / 640.0f, part[i].sy1 / 480.0f);
+                }
+                split_ext = dx * 640 / dw;
+            }
         }
     }
     IDirect3DDevice9_EndScene(dev);
@@ -615,7 +663,7 @@ static HMENU build_menu(void)
     AppendMenuW(help, MF_STRING, ID_ABOUT, L"&About...");
     HMENU game = CreatePopupMenu();
     AppendMenuW(game, MF_STRING, ID_WIDE, L"&Widescreen 3D in away missions");
-    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"In a window wider than 4:3, the 3D view goes on into the sides");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"In a window wider than 4:3, the 3D fills the whole window and the panels move to the sides");
     AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"(needs Internal Resolution 2x or more and Aspect Ratio 4:3)");
     AppendMenuW(game, MF_SEPARATOR, 0, NULL);
     {
