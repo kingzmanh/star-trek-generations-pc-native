@@ -87,21 +87,36 @@ u32 rt_ramp_div(u32 *eax, int which)
  * cannot be put back in the inventory first: for this one request the
  * hand is empty, and the item is given back right after. */
 int look_take;
+u32 look_take_ms;                 /* when the right button asked */
+static int take_running;          /* the reach below is ours */
 static void player_orig(u32 p)
 {
     void (*orig)(void) = rt_wrap_orig("N_player_update", NULL);
+    /* a request made while a shot or a reach was still running is dropped
+       after a moment - it must not reach out later on its own */
+    if (look_take && now_ms() - look_take_ms > 300) { look_take = 0; rt_log("mouse look: take dropped (busy)\n"); }
     if (look_take && !RD32(p + 0x2e8)) {          /* +0x2e8: a take / use still running */
         u32 item = RD32(p + 0x2dc);
         look_take = 0;
         WR32(p + 0x2dc, 0);
         WR32(p + 0x254, 1);
+        WR32(p + 0x258, 0);                       /* a click in the same frame is not a second request */
+        take_running = 1;
         orig();
+        take_running = 0;
         WR32(p + 0x2dc, item);
-        extern int dre_hires_debug;
-        if (dre_hires_debug) rt_log("mouse look: take (item %08x set aside)\n", item);
+        rt_log("mouse look: take (item %08x set aside)\n", item);
         return;
     }
     orig();
+}
+
+/* 431dc5 (thiscall view, from): the hand reaches out to take - logged with
+   who asked, to tell the right button's take from the game's own */
+void N_view_reach(void)
+{
+    rt_log("hand reach: %s, from %08x\n", take_running ? "mouse look take" : "the game", RD32(cpu.r[R_ESP]));
+    rt_wrap_orig("N_view_reach", NULL)();
 }
 
 /* 43ad04 (fastcall): the away-mission player's controls, once a frame -

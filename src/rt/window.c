@@ -62,8 +62,9 @@ static int look_raw;             /* raw mouse input registered: the pointer is l
 static int look_button(int right, int down)
 {
     extern int look_take;
+    extern u32 look_take_ms;
     if (!look_state || !right) return 0;
-    if (down) look_take = 1;
+    if (down) { look_take = 1; look_take_ms = now_ms(); }
     return 1;
 }
 

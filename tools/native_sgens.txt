@@ -25,3 +25,4 @@
 43ad04 N_player_update wrap
 46233f N_brief_flash wrap
 430756 N_view_cursor wrap
+431dc5 N_view_reach wrap
