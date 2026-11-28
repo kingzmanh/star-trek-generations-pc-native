@@ -443,7 +443,12 @@ static int map_mouse(LPARAM lp, u32 *out)
             int hx, hy, hit = present_compact_hit(mx, my, &hx, &hy);
             if (hit == 1) { gx = hx; gy = hy; win_compact_inv = 1; }
             else if (hit == 2) win_panel_dead = 1;
-            else if (gy >= b) gy = b - 1;
+            else {   /* the 3D: the view is shown dre_view_shift() rows lower */
+                int dre_view_shift(void);
+                gy -= dre_view_shift();
+                if (gy < t) gy = t;
+                if (gy >= b) gy = b - 1;
+            }
             if (win_panel_dead) { gx = 320; gy = 470; }
         } else if (!look_state && mode == 1 && dre_view_rect(&l, &t, &r, &b) && gy >= 252 && gy < 480 && x > 0) {
             RECT cr; GetClientRect(hwnd, &cr);
@@ -657,7 +662,8 @@ static POINT look_centre(void)
     GetClientRect(hwnd, &r);
     int x, y, w, h;
     dest_rect(r.right, r.bottom, &x, &y, &w, &h);
-    POINT p = { x + (320 * w + w / 2) / 640, y + (126 * h + h / 2) / 480 };
+    int dre_view_shift(void);   /* compact HUD: the view is shown lower (the horizon in the middle) */
+    POINT p = { x + (320 * w + w / 2) / 640, y + ((126 + dre_view_shift()) * h + h / 2) / 480 };
     ClientToScreen(hwnd, &p);
     return p;
 }

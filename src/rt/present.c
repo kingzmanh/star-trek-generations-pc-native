@@ -531,6 +531,71 @@ static void dither_smooth(const u32 *src, int w, int h, u32 *dst)
         }
 }
 
+/* Weapon HD pack: AI-upscaled versions of the game's weapon frames, found
+   by the frame's hash (hires_dre.c catches the frame at its draw).
+   hd\weapon_hd.pack next to the exe: "WHD1", count, then per frame
+   hash (u64), w, h (u32), w*h premultiplied ARGB.  Made by
+   tools/weapon_hd.py from frames dumped with <ENV>WPNDUMP=folder. */
+typedef struct { unsigned long long h; int w, ht; u32 *px; } HdFrame;
+static HdFrame *hd;
+static int hd_n = -1;
+static void hd_load(void)
+{
+    hd_n = 0;
+    char path[800];
+    snprintf(path, sizeof path, "%s\\hd\\weapon_hd.pack", rt_exe_dir);
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    char mg[4];
+    u32 n = 0;
+    if (fread(mg, 1, 4, f) != 4 || memcmp(mg, "WHD1", 4) || fread(&n, 4, 1, f) != 1 || n > 100000) { fclose(f); return; }
+    hd = calloc(n, sizeof *hd);
+    for (u32 i = 0; i < n; i++) {
+        HdFrame *e = &hd[hd_n];
+        u32 w, h;
+        if (fread(&e->h, 8, 1, f) != 1 || fread(&w, 4, 1, f) != 1 || fread(&h, 4, 1, f) != 1 || w > 4096 || h > 4096) break;
+        e->w = (int)w; e->ht = (int)h;
+        e->px = malloc((size_t)w * h * 4);
+        if (fread(e->px, 4, (size_t)w * h, f) != (size_t)w * h) { free(e->px); break; }
+        hd_n++;
+    }
+    fclose(f);
+    rt_log("weapon hd: %d frames from %s\n", hd_n, path);
+}
+static HdFrame *hd_find(unsigned long long h)
+{
+    if (hd_n < 0) hd_load();
+    for (int i = 0; i < hd_n; i++) if (hd[i].h == h) return &hd[i];
+    return NULL;
+}
+/* test / pack making: every new weapon frame as <hash>.tga (32-bit, alpha) */
+static void wpn_dump(void)
+{
+    static int init;
+    static const char *dir;
+    static unsigned long long seen[1024];
+    static int ns;
+    if (!init) { init = 1; dir = getenv(ENV("WPNDUMP")); if (dir) CreateDirectoryA(dir, NULL); rt_log("weapon dump: %s (valid %d hash %016llx)\n", dir ? dir : "off", dre_weapon.valid, dre_weapon.hash); }
+    if (!dir || !dre_weapon.valid || !dre_weapon.hash) return;
+    for (int i = 0; i < ns; i++) if (seen[i] == dre_weapon.hash) return;
+    if (ns < 1024) seen[ns++] = dre_weapon.hash;
+    char path[800];
+    snprintf(path, sizeof path, "%s\\%016llx.tga", dir, dre_weapon.hash);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    u8 hdr[18] = {0};
+    hdr[2] = 2;
+    hdr[12] = (u8)dre_weapon.w; hdr[13] = (u8)(dre_weapon.w >> 8);
+    hdr[14] = (u8)dre_weapon.h; hdr[15] = (u8)(dre_weapon.h >> 8);
+    hdr[16] = 32; hdr[17] = 0x28;   /* top-left origin, 8 alpha bits */
+    fwrite(hdr, 1, 18, f);
+    fwrite(dre_weapon.pix, 4, (size_t)dre_weapon.w * dre_weapon.h, f);   /* ARGB in memory = B G R A */
+    fclose(f);
+    rt_log("weapon frame %016llx %dx%d dumped\n", dre_weapon.hash, dre_weapon.w, dre_weapon.h);
+}
+
+void present_weapon_dump(void) { wpn_dump(); }   /* hires_dre.c: right when a frame is caught */
+
 /* Scale2x (EPX): src w x h -> dst 2w x 2h */
 static void scale2x(const u32 *src, int w, int h, u32 *dst)
 {
@@ -580,6 +645,10 @@ static void draw_weapon(UINT cw, UINT ch, int dy, int dh)
        not blurred), then the texture is drawn smoothed */
     static u32 *s2, *s4;
     int w1 = dre_weapon.w, h1 = dre_weapon.h;
+    HdFrame *hf = dre_weapon.hash ? hd_find(dre_weapon.hash) : NULL;
+    if (hf) {   /* the AI-upscaled frame */
+        if (!tex_upload(&wpn_tex, &wpn_tw, &wpn_th, hf->w, hf->ht, hf->px, hf->w)) return;
+    } else {
     s2 = realloc(s2, (size_t)w1 * h1 * 16);
     s4 = realloc(s4, (size_t)w1 * h1 * 64);
     static u32 *sm;
@@ -590,6 +659,7 @@ static void draw_weapon(UINT cw, UINT ch, int dy, int dh)
     scale2x(sm, w1, h1, s2);
     scale2x(s2, w1 * 2, h1 * 2, s4);
     if (!tex_upload(&wpn_tex, &wpn_tw, &wpn_th, w1 * 4, h1 * 4, s4, w1 * 4)) return;
+    }
     float ws = s * 1.9f;
     float w = dre_weapon.w * ws, h = dre_weapon.h * ws;
     float off = (dre_weapon.x + dre_weapon.w * 0.5f) - dre_weapon.view_w * 0.5f;

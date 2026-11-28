@@ -41,6 +41,7 @@ static int dst_pitch, dst_x, dst_y;
 
 static int eng_w, eng_h;            /* the screen DRE is set to now (N x) */
 static int view_x0;                 /* the view's first column in that picture */
+static int view_y0;                 /* compact HUD: its first row (the horizon in the screen's middle) */
 static int wide_ext;                /* widescreen: 640-frame pixels beyond each side, 0 = off */
 
 static int want_n(void)
@@ -80,7 +81,7 @@ static void proj_apply(void)
         dre_near = 0x10000;
     } else {
         double t = tan(fov * 3.14159265358979 / 360.0), f = W * 0.5 / t;
-        double r = eng_w * 0.5, cy = (H - 1) * 0.5;      /* the horizon row stays the view's */
+        double r = eng_w * 0.5, cy = (H - 1) * 0.5 + view_y0;   /* the horizon row stays the view's */
         float ff = (float)f;
         u32 fb;
         memcpy(&fb, &ff, 4);
@@ -88,7 +89,7 @@ static void proj_apply(void)
         WR32(0x57bee0u, fb);
         WR32(0x57bec0u, (u32)(s32)(65536.0 / f + 0.5));
         WR32(0x57bec4u, (u32)(s32)(cy * 65536.0 + 0.5));
-        WR32(0x57aeb0u, (u32)(s32)(H * 0.5 * 65536.0 + 0.5));
+        WR32(0x57aeb0u, (u32)(s32)((H * 0.5 + view_y0) * 65536.0 + 0.5));
         WR32(0x57bed8u, (u32)(s32)((cy + 0.5) / f * 65536.0 + 0.5));
         WR32(0x575ec4u, (u32)(s32)((r + 0.5) / f * 65536.0));
         WR32(0x575ed4u, (u32)(s32)(-(r - 0.5) / f * 65536.0));
@@ -268,7 +269,7 @@ void N_dre_backdrop(void)
     int extra = eng_h - base_h * set_n;
     if (extra <= 0) { orig(); return; }
     u32 off = RD32(0x579f94);
-    WR32(0x579f94, off + (u32)(extra / 2));
+    WR32(0x579f94, off + (u32)(extra / 2 - view_y0));
     orig();
     WR32(0x579f94, off);
 }
@@ -315,6 +316,15 @@ void N_dre_render(void)
             else ext = 0;
         }
     }
+    /* compact HUD (no panels): the horizon in the screen's middle, like a
+       shooter - the picture gets rows above the view, the view moves down */
+    {
+        int present_hud_mode(void);
+        int vy = dst_y > 0 ? dst_y : 0;
+        int T = ext > 0 && vy == 0 && present_hud_mode() == 2 ? (240 - base_h / 2) * n : 0;
+        if (T < 0) T = 0;
+        view_y0 = T;
+    }
     if (Wr != eng_w || Hr != eng_h) eng_size(Wr, Hr);
     view_x0 = (Wr - W) / 2;
     wide_ext = ext;
@@ -339,7 +349,7 @@ void N_dre_render(void)
     }
     /* the game's 1x picture: centre sample of every block of the view */
     for (int y = 0; y < base_h; y++) {
-        const u8 *s = MEM + HR_BUF + (u32)((y * n + n / 2) * Wr) + view_x0 + n / 2;
+        const u8 *s = MEM + HR_BUF + (u32)((view_y0 + y * n + n / 2) * Wr) + view_x0 + n / 2;
         u8 *d = MEM + lo_buf + (u32)y * lo_pitch;
         for (int x = 0; x < base_w; x++) d[x] = s[x * n];
     }
@@ -354,6 +364,8 @@ void N_dre_render(void)
    fire, using things).  The game gives it in its own 1x view coordinates;
    DRE's screen is N x (and wider) - aim at the centre of the same N x N block. */
 int dre_wide_ext(void) { return wide_ext; }
+/* compact HUD: how far down the view is shown (640x480 rows) */
+int dre_view_shift(void) { return dre_active() && wide_ext > 0 && set_n ? view_y0 / set_n : 0; }
 /* a 3D frame is rendered but not on the screen yet (the game copies it
    there next): showing the screen now would show the old picture with the
    new one - e.g. a palette change (the hit flash) in between */
@@ -368,15 +380,77 @@ u32 dre_near = 0x10000;
 static int wpn_x, wpn_y;
 static u32 wpn_ms;
 #define WPN_LIFT 60   /* compact HUD: drawn this much higher, so the part below the view is there too */
+/* compact HUD: the weapon is caught at its draw - drawn once on a blank
+   view of index 0, once on 255, everything that changed is the weapon
+   (no colour can hide it), then the view goes back to the 3D alone */
+static u8 *wc_idx, *wc_msk;
+static int wc_x0, wc_y0, wc_w, wc_h;
+static u32 wc_ms;
+static unsigned long long wc_hash;
 void N_dre_weapon(void)
 {
-    if (RD32(cpu.r[R_ESP]) == 0x430d8cu) {
-        int present_hud_mode(void);
-        int lift = wide_ext > 0 && present_hud_mode() == 2 ? WPN_LIFT : 0;
-        if (lift) WR32(cpu.r[R_ESP] + 8, ARG(1) - lift);
-        wpn_x = (s32)ARG(0); wpn_y = (s32)ARG(1); wpn_ms = now_ms();
+    void (*orig)(void) = rt_wrap_orig("N_dre_weapon", NULL);
+    if (RD32(cpu.r[R_ESP]) != 0x430d8cu) { orig(); return; }
+    int present_hud_mode(void);
+    int lift = wide_ext > 0 && present_hud_mode() == 2 ? WPN_LIFT : 0;
+    if (lift) WR32(cpu.r[R_ESP] + 8, ARG(1) - lift);
+    wpn_x = (s32)ARG(0); wpn_y = (s32)ARG(1); wpn_ms = now_ms();
+    { static int c; if (dre_hires_debug && c++ < 3) rt_log("weapon draw: lift %d lo_buf %08x base %dx%d ext %d\n", lift, lo_buf, base_w, base_h, wide_ext); }
+    if (!lift || !lo_buf || !base_w || !base_h) { orig(); return; }
+    u32 a[7], ths = cpu.r[R_ECX];
+    for (int i = 0; i < 7; i++) a[i] = ARG(i);
+    int bw = base_w, bh = base_h;
+    size_t N = (size_t)bw * bh;
+    static u8 *bk, *p1, *p2;
+    bk = realloc(bk, N); p1 = realloc(p1, N); p2 = realloc(p2, N);
+    u8 *v = MEM + lo_buf;
+    for (int y = 0; y < bh; y++) memcpy(bk + (size_t)y * bw, v + (size_t)y * lo_pitch, bw);
+    for (int pass = 0; pass < 2; pass++) {
+        u8 fillv = pass ? 0xff : 0x00, *pp = pass ? p2 : p1;
+        for (int y = 0; y < bh; y++) memset(v + (size_t)y * lo_pitch, fillv, bw);
+        cpu.r[R_ECX] = ths;
+        guest_call_fn(orig, 7, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+        for (int y = 0; y < bh; y++) memcpy(pp + (size_t)y * bw, v + (size_t)y * lo_pitch, bw);
     }
-    rt_wrap_orig("N_dre_weapon", NULL)();
+    for (int y = 0; y < bh; y++) memcpy(v + (size_t)y * lo_pitch, bk + (size_t)y * bw, bw);
+    int x0 = bw, x1 = -1, y0 = bh, y1 = -1;
+    for (int y = 0; y < bh; y++)
+        for (int x = 0; x < bw; x++) {
+            size_t i = (size_t)y * bw + x;
+            if (p1[i] != 0x00 || p2[i] != 0xff) {
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            }
+        }
+    {
+        static u32 lastlog;
+        if (dre_hires_debug && now_ms() - lastlog > 1000) {
+            lastlog = now_ms();
+            rt_log("weapon catch: x %d..%d y %d..%d (lo_buf %08x pitch %u)\n", x0, x1, y0, y1, lo_buf, lo_pitch);
+        }
+    }
+    if (x1 >= x0) {
+        wc_w = x1 - x0 + 1; wc_h = y1 - y0 + 1; wc_x0 = x0; wc_y0 = y0;
+        wc_idx = realloc(wc_idx, (size_t)wc_w * wc_h);
+        wc_msk = realloc(wc_msk, (size_t)wc_w * wc_h);
+        unsigned long long hsh = 1469598103934665603ull;
+        for (int y = 0; y < wc_h; y++)
+            for (int x = 0; x < wc_w; x++) {
+                size_t i = (size_t)(y0 + y) * bw + x0 + x, o = (size_t)y * wc_w + x;
+                int on = p1[i] != 0x00 || p2[i] != 0xff;
+                wc_msk[o] = (u8)on;
+                wc_idx[o] = on ? (p1[i] != 0x00 ? p1[i] : p2[i]) : 0;
+                hsh = (hsh ^ (on ? wc_idx[o] + 1u : 0u)) * 1099511628211ull;
+            }
+        hsh = (hsh ^ (unsigned)wc_w) * 1099511628211ull;
+        hsh = (hsh ^ (unsigned)wc_h) * 1099511628211ull;
+        wc_hash = hsh;
+        wc_ms = now_ms();
+    }
+    cpu.r[R_ECX] = ths;
+    RET(cpu.r[R_EAX], 7);
 }
 /* widescreen 3D on screen now: the view's place in the 640x480 screen */
 int dre_view_rect(int *l, int *t, int *r, int *b)
@@ -396,7 +470,7 @@ void N_dre_pick(void)
         s32 x = (s32)cpu.r[R_ECX], y = (s32)cpu.r[R_EDX];
         /* widescreen: the aim can be beyond the 4:3 view, into the sides */
         if (x >= 0 || (wide_ext > 0 && x >= -(view_x0 / n))) cpu.r[R_ECX] = (u32)(x * n + n / 2 + view_x0);
-        if (y >= 0) cpu.r[R_EDX] = (u32)(y * n + n / 2);
+        if (y >= 0) cpu.r[R_EDX] = (u32)(y * n + n / 2 + view_y0);
     }
     rt_wrap_orig("N_dre_pick", NULL)();
 }
@@ -460,7 +534,9 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
     /* compact HUD: the weapon's pixels (the game's own, not the 3D's, from
        the weapon's top down) go to dre_weapon, the 3D fills in for them */
     int present_hud_mode(void);
-    int lift = wide_ext > 0 && present_hud_mode() == 2 && now_ms() - wpn_ms < 300;
+    int compact = wide_ext > 0 && present_hud_mode() == 2;
+    int caught = compact && wc_ms && now_ms() - wc_ms < 300;
+    int lift = compact && !caught && now_ms() - wpn_ms < 300;   /* the old way, if the draw was not caught */
     static u32 *wbuf;
     int wx0 = base_w, wx1 = -1, wy0 = base_h, wy1 = -1, wtop = wpn_y - 1;
     if (lift) { wbuf = realloc(wbuf, (size_t)base_w * base_h * 4); memset(wbuf, 0, (size_t)base_w * base_h * 4); }
@@ -470,6 +546,7 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
         for (int x = 0; x < base_w; x++) {
             int sx = dst_x + x;
             int on = scr && sx >= 0 && sx < 640 && scr[sx] == lo_copy[y * base_w + x];
+            if (caught) on = 1;
             if (!on && lift && scr && sx >= 0 && sx < 640 && y >= wtop) {
                 wbuf[y * base_w + x] = argb[scr[sx]];
                 if (x < wx0) wx0 = x;
@@ -482,7 +559,7 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
             for (int yy = 0; yy < n; yy++) {
                 u32 *o = layer + (size_t)(y * n + yy) * W + x * n;
                 if (!on) { for (int xx = 0; xx < n; xx++) o[xx] = 0; continue; }
-                const u8 *h = MEM + HR_BUF + (u32)((y * n + yy) * Wr + view_x0 + x * n);
+                const u8 *h = MEM + HR_BUF + (u32)((view_y0 + y * n + yy) * Wr + view_x0 + x * n);
                 for (int xx = 0; xx < n; xx++) o[xx] = argb[h[xx]];
             }
         }
@@ -493,12 +570,19 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
     }
     if (!any) return;
     dre_weapon.valid = 0;
-    if (lift && wx1 >= wx0) {
+    if (caught) {
+        static u32 *wp;
+        wp = realloc(wp, (size_t)wc_w * wc_h * 4);
+        for (int i = 0; i < wc_w * wc_h; i++) wp[i] = wc_msk[i] ? argb[wc_idx[i]] : 0;
+        dre_weapon = (DreWeapon){ wp, wc_w, wc_h, wc_x0, wc_y0, base_w, base_h, WPN_LIFT, 1, wc_hash };
+        void present_weapon_dump(void);
+        present_weapon_dump();
+    } else if (lift && wx1 >= wx0) {
         static u32 *wp;
         int ww = wx1 - wx0 + 1, wh = wy1 - wy0 + 1;
         wp = realloc(wp, (size_t)ww * wh * 4);
         for (int y = 0; y < wh; y++) memcpy(wp + (size_t)y * ww, wbuf + (size_t)(wy0 + y) * base_w + wx0, (size_t)ww * 4);
-        dre_weapon = (DreWeapon){ wp, ww, wh, wx0, wy0, base_w, base_h, WPN_LIFT, 1 };
+        dre_weapon = (DreWeapon){ wp, ww, wh, wx0, wy0, base_w, base_h, WPN_LIFT, 1, 0 };
     }
     hires_layer = (HiresLayer){ layer, W, H, dst_x, dst_y, base_w, base_h, 1, 0 };
     if (wide_ext > 0 && eng_w > W) {
@@ -516,11 +600,12 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
             int y = lr - oy;                              /* the picture's row */
             if (y < 0 || y >= eng_h) { for (int lc = 0; lc < Wl; lc++) o[lc] = 0xff000000u; continue; }
             const u8 *src = MEM + HR_BUF + (size_t)y * Wr;
-            int in_view = y < H, under = lr >= p_top;
+            int vr = y - view_y0;                         /* the view's row */
+            int in_view = vr >= 0 && vr < H, under = lr >= p_top;
             for (int lc = 0; lc < Wl; lc++) {
                 int c = lc + c0;
                 if (in_view && c == view_x0) {            /* the game's view: as above */
-                    memcpy(o + lc, layer + (size_t)y * W, (size_t)W * 4);
+                    memcpy(o + lc, layer + (size_t)vr * W, (size_t)W * 4);
                     lc += W - 1;
                     continue;
                 }

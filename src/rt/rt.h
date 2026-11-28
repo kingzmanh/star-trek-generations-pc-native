@@ -117,7 +117,7 @@ typedef struct { const u32 *pix; int w, h; int x, y, rw, rh; int valid; int spli
 extern HiresLayer hires_layer;
 /* compact HUD: the weapon taken out of the 3D view (hires_dre.c) - its
    pixels (ARGB, premultiplied, 1x) and place in the view, the view's width */
-typedef struct { u32 *pix; int w, h, x, y, view_w, view_h, lift, valid; } DreWeapon;
+typedef struct { u32 *pix; int w, h, x, y, view_w, view_h, lift, valid; unsigned long long hash; } DreWeapon;
 extern DreWeapon dre_weapon;
 extern u32 dre_fire_ms;      /* the last "use item" (a shot) */
 extern u32 dre_player;       /* the player object (game_tweaks.c) */
