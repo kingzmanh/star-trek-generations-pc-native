@@ -290,6 +290,12 @@ void N_dre_render(void)
         }
     }
     dre_last_ms = now_ms();
+    {   /* test: <ENV>FPSCAP=ms - at least that long per frame (a 1997 PC's frame rate) */
+        static int cap = -1;
+        static u32 last;
+        if (cap < 0) cap = getenv(ENV("FPSCAP")) ? atoi(getenv(ENV("FPSCAP"))) : 0;
+        if (cap > 0) { u32 t = now_ms(); if (last && t - last < (u32)cap) Sleep(cap - (t - last)); last = now_ms(); }
+    }
     if (n < 2) { frame_n = 1; proj_apply(); orig(); return; }
     int W = base_w * n, H = base_h * n;
     /* widescreen: the picture reaches the window's sides and the screen's

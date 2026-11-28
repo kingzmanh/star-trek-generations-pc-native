@@ -119,6 +119,84 @@ void N_view_reach(void)
     rt_wrap_orig("N_view_reach", NULL)();
 }
 
+/* mouse look (window.c): the motion since the last frame turns (4b6790,
+   heading += angle) and tilts (4b67a0, pitch -= angle) the view; the
+   game's cursor stays on the centre of the view as the crosshair */
+static void look_apply(void)
+{
+    int mouselook_on(void);
+    extern int look_dx, look_dy;
+    if (!mouselook_on()) return;
+    int dx = look_dx, dy = look_dy;
+    look_dx = look_dy = 0;
+    u32 regs[8];
+    memcpy(regs, cpu.r, sizeof regs);
+    if (dx) guest_call(0x4b6790u, 1, (u32)(s32)(-dx * 24));
+    if (dy) guest_call(0x4b67a0u, 1, (u32)(s32)(-dy * 24));   /* mouse down = look down */
+    memcpy(cpu.r, regs, sizeof regs);
+    WR32(GAME_MOUSE_XY, 320);
+    WR32(GAME_MOUSE_XY + 4, 126);
+}
+
+/* Jumping, crouching and floating at the 1997 rate.  The away missions move
+ * the player once a frame, and several parts of it count frames, not time:
+ * crouching / standing changes the eye height by half a unit per frame and
+ * that change becomes upward speed (the crouch-jump), the vertical position
+ * moves by the speed once per frame (4b46a0) while gravity is scaled by the
+ * time, the floating mode changes gravity and damping by a fixed amount per
+ * frame.  Measured with the same keys: a crouch-jump goes 43 units up at a
+ * 1997 PC's 18 frames a second, 33 at today's rates - the orifice on Antilios
+ * (crouch, jump, two thirds into the level) cannot be reached; PCem players
+ * lower the CPU clock for it.  So while the player crouches, jumps, is in the
+ * air or floats, the frame driver (436c49) advances the game 20 times a
+ * second with the time of those 50 ms - the controls (43ad04), the world
+ * (4b5b10) and the time step - exactly like a 1997 PC; the picture is still
+ * drawn every frame and mouse look still turns every frame. */
+static int skip_world;            /* this frame draws only (4b5b10 left out) */
+static int tick_jumpy(u32 p)
+{
+    u32 vy = RD32(0x57d96c);                      /* vertical speed (float) */
+    return RD32(p + 0x148)                        /* floating mode */
+        || RD32(p + 0x240) || RD32(p + 0x244)     /* crouch held, jump pressed */
+        || RD32(p + 0x188) != RD32(p + 0x18c)     /* crouching / standing up */
+        || (vy & 0x7fffffffu) != 0;               /* in the air */
+}
+
+/* 436c49 (thiscall player, advance): one away-mission frame */
+void N_frame(void)
+{
+    void (*orig)(void) = rt_wrap_orig("N_frame", NULL);
+    static u32 acc;
+    static int old = -1;
+    if (old < 0) old = getenv(ENV("TICKOLD")) != NULL;   /* test: every frame, as the original */
+    u32 p = cpu.r[R_ECX], adv = ARG(0), dt = RD32(0x546d68);
+    if (old || !adv || !p || (!acc && !tick_jumpy(p))) { acc = 0; orig(); return; }
+    acc += dt;
+    if (acc < 50) {                               /* draw only: no time passes */
+        u32 sp = cpu.r[R_ESP];
+        WR32(sp + 4, 0);
+        skip_world = 1;
+        look_apply();
+        orig();
+        skip_world = 0;
+        return;
+    }
+    WR32(0x546d68, acc);
+    acc = 0;
+    orig();
+    WR32(0x546d68, dt);
+    extern int dre_hires_debug;
+    static u32 n, t0;
+    if (dre_hires_debug && ++n % 20 == 0) { rt_log("player: 1997 rate, %u steps/s\n", 20000u / (now_ms() - t0 + 1)); t0 = now_ms(); }
+}
+
+/* 4b5b10: the world's step (physics, objects) - left out on a draw-only frame */
+void N_world_step(void)
+{
+    if (skip_world) { RET(0, 0); }
+    rt_wrap_orig("N_world_step", NULL)();
+}
+
 /* 43ad04 (fastcall): the away-mission player's controls, once a frame -
    STG_DREDEBUG logs the forward / sideways speed */
 void N_player_update(void)
@@ -138,56 +216,31 @@ void N_player_update(void)
             rt_log("test: floating mode on\n");
         }
     }
-    /* The floating movement mode (+0x148, switched on by the mission script,
-       e.g. inside the creature on Antilios): there the controls change the
-       gravity and the damping by a fixed amount every frame (43ad04, with
-       the 0x40 flag) instead of by the time that passed, so the movement
-       depended on the frame rate - at today's rates the opening on Antilios
-       could not be reached (PCem players lower the CPU clock for it).  In
-       that mode only, the controls run 20 times a second with the time step
-       of those 50 ms, like on a 1997 PC; the picture stays at full rate. */
-    {
-        static u32 acc;
-        u32 dt = RD32(0x546d68);
-        if (RD32(p + 0x148) && !getenv(ENV("FLOATOLD"))) {
-            acc += dt;
-            if (acc < 50) goto after;              /* not this frame (mouse look still turns) */
-            WR32(0x546d68, acc);
-            acc = 0;
-            player_orig(p);
-            WR32(0x546d68, dt);
-            extern int dre_hires_debug;
-            static u32 n, t0;
-            if (dre_hires_debug && ++n % 20 == 0) { rt_log("player: floating mode, controls %u/s\n", 20000u / (now_ms() - t0 + 1)); t0 = now_ms(); }
-            goto after;
-        }
-        acc = 0;
+    {   /* test: <ENV>PFLAGS=hex - these bits set in the player's mode flags (+0x1e4) */
+        const char *f = getenv(ENV("PFLAGS"));
+        if (f) WR8(p + 0x1e4, RD8(p + 0x1e4) | (u8)strtoul(f, NULL, 16));
     }
     player_orig(p);
-after:
-    {   /* mouse look (window.c): the motion since the last frame turns (4b6790,
-           heading += angle) and tilts (4b67a0, pitch -= angle) the view; the
-           game's cursor stays on the centre of the view as the crosshair */
-        int mouselook_on(void);
-        extern int look_dx, look_dy;
-        if (mouselook_on()) {
-            int dx = look_dx, dy = look_dy;
-            look_dx = look_dy = 0;
-            u32 regs[8];
-            memcpy(regs, cpu.r, sizeof regs);
-            if (dx) guest_call(0x4b6790u, 1, (u32)(s32)(-dx * 24));
-            if (dy) guest_call(0x4b67a0u, 1, (u32)(s32)(-dy * 24));   /* mouse down = look down */
-            memcpy(cpu.r, regs, sizeof regs);
-            WR32(GAME_MOUSE_XY, 320);
-            WR32(GAME_MOUSE_XY + 4, 126);
+    look_apply();
+    {   /* test: <ENV>JUMPLOG - every frame: time, eye height, crouch / jump terms, vertical speed */
+        static int on = -1;
+        extern u32 win_time(void);
+        if (on < 0) on = getenv(ENV("JUMPLOG")) != NULL;
+        u32 body = RD32(0x57d950);
+        if (on && body) {
+            float vy; u32 vb = RD32(body + 16); memcpy(&vy, &vb, 4);
+            rt_log("jump: t %u dt %u eye %.3f h98c %.3f c62 %.3f j5e %.3f vy %.3f air %d\n", win_time(), RD32(0x546d68),
+                   (s32)RD32(0x57d9bc) / 65536.0, (s32)RD32(0x57d98c) / 65536.0, (s32)RD32(p + 0x188) / 65536.0,
+                   (s32)RD32(p + 0x178) / 65536.0, vy, (int)RD32(p + 0x1a4));
         }
     }
     extern int dre_hires_debug;
     static u32 last;
     if (dre_hires_debug && now_ms() - last >= 200) {
         last = now_ms();
-        rt_log("player: speed %d side %d mode %d dt %u heading %04x pitch %d cursor %d,%d\n", (s32)RD32(p + 0xf8), (s32)RD32(p + 0x100),
-               (s32)RD32(p + 0x148), RD32(0x546d68), RD16(0x57d9c8), (s32)RD32(0x57d9d4), (s32)RD32(GAME_MOUSE_XY), (s32)RD32(GAME_MOUSE_XY + 4));
+        rt_log("player: speed %d side %d mode %d dt %u heading %04x pitch %d cursor %d,%d pos %.3f %.3f %.3f\n", (s32)RD32(p + 0xf8), (s32)RD32(p + 0x100),
+               (s32)RD32(p + 0x148), RD32(0x546d68), RD16(0x57d9c8), (s32)RD32(0x57d9d4), (s32)RD32(GAME_MOUSE_XY), (s32)RD32(GAME_MOUSE_XY + 4),
+               (s32)RD32(0x57d9b8) / 65536.0, (s32)RD32(0x57d9c0) / 65536.0, (s32)RD32(0x57d9bc) / 65536.0);
     }
 }
 
