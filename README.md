@@ -27,7 +27,13 @@ engine at 4x (2016x1008). The HUD and pictures stay as drawn, while all 3D geome
 
 ## What's new compared to the original
 
-- **Real higher resolution for the 3D** – Video > Internal Resolution (3D): 1x–4x (4x default). The
+- **Widescreen** – Video > Widescreen (F1): in a wide window the away missions' 3D fills the whole width
+  as one picture, the panels stay in their place, and free aim reaches the far sides.
+- **Field of view** – Game > Field of view: 90° (original) to 120°.
+- **Mouse look** – Game > Mouse look (Q): the mouse turns and tilts the view, the crosshair stays in the
+  centre, the left button uses the item in hand, the right button takes what is under the crosshair.
+- **Jumping, crouching and floating at the 1997 speed** – on modern PCs they ran too fast.
+- **Real higher resolution for the 3D** – Video > 3D quality: 1x–4x (4x default). The
   first-person away missions and the space combat viewscreen are rendered again at that size by the
   game's own engines, not just scaled up. Aiming (phasers, using things) follows the finer picture.
 - **Movies in full colour, full screen** – the Cinepak movies are decoded in 24-bit colour by a new decoder
@@ -53,9 +59,9 @@ The setup copies both CDs (about 1.1 GB, so no disc swapping ever) and unpacks t
 from the CD the way the original installer did. Nothing is downloaded. An uninstaller is included
 (Apps & features).
 
-**Options** (menu bar of the game window, or `generations.ini` next to the exe): Internal Resolution (3D)
-1x–4x, Resolution, Aspect, Upscale Filter, Sharpening, FXAA, Movies in full colour, Movies fill the screen,
-Fullscreen, Show FPS.
+**Options** (menu bar of the game window, or `generations.ini` next to the exe):
+Video – Widescreen (F1), 3D quality 1x–4x, Aspect Ratio, Picture (filter, sharpening, FXAA), Full-colour
+movies, Full-screen movies; Game – Field of view, Mouse look (Q); View – Window Size, Fullscreen, Show FPS.
 
 ## Status
 
