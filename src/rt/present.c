@@ -531,6 +531,8 @@ void settings_load(void)
     opt_mouselook = ini_int("video", "MouseLook", 0, 0, 1);
     opt_wide = ini_int("video", "Widescreen3D", 1, 0, 1);
     opt_fov = ini_int("video", "Fov", 90, 90, 120);
+    if (getenv(ENV("MOVIECOLOR"))) opt_moviecolor = atoi(getenv(ENV("MOVIECOLOR"))) != 0;
+    if (getenv(ENV("MOVIEFULL"))) opt_moviefull = atoi(getenv(ENV("MOVIEFULL"))) != 0;
     if (getenv(ENV("FOV"))) opt_fov = atoi(getenv(ENV("FOV")));
     if (getenv(ENV("WIDE"))) opt_wide = atoi(getenv(ENV("WIDE"))) != 0;
     if (getenv(ENV("RENDER"))) opt_render = atoi(getenv(ENV("RENDER")));

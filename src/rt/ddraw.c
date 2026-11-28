@@ -113,7 +113,7 @@ static int present_movie(void)
 {
     extern u32 vfw_movie_serial;
     static int last_y = -1, last_h;
-    if (!opt_moviecolor || primary->bpp != 16 || now_ms() - vfw_last_ms > 1500) { movie_y = -1; last_y = -1; return 0; }
+    if ((!opt_moviecolor && !opt_moviefull) || primary->bpp != 16 || now_ms() - vfw_last_ms > 1500) { movie_y = -1; last_y = -1; return 0; }
     int mw = 0, mh = 0, from_screen = 0;
     const u32 *mf = NULL;
     if (snap_ok && snap_serial == vfw_movie_serial && now_ms() - snap_ms < 300) {
@@ -136,6 +136,9 @@ static int present_movie(void)
            shape with what the screen shows there, so the picture does not jump */
         from_screen = 1; mw = primary->w; mh = last_h; movie_y = last_y;
     } else return 0;
+    /* the two options are independent: without full colour, only the movie's
+       place is used and its picture is the game's own 16-bit one on the screen */
+    if (!opt_moviecolor) { if (!opt_moviefull) return 0; from_screen = 1; mw = primary->w; }
     last_y = movie_y; last_h = mh;
     const u8 *base = MEM + primary->mem;
     int pitch = primary->pitch;
