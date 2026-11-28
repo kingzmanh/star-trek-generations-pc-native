@@ -396,6 +396,7 @@ void present_frame32(const u32 *pix, int w, int h)
 /* ---------------- host window ---------------- */
 int win_wide_gx = -100000;   /* the pointer's game x, not clamped (the widescreen sides) */
 int win_wide_gy;
+int win_panel_dead;   /* the pointer is on the console art: clicks are not the game's */
 /* widescreen 3D, free aim: beside the view (the wide sides, and the 4:3
    screen's own columns left and right of it, 3D too now) the game gets the
    view's edge, so the view keeps the crosshair and the clicks; the aim
@@ -418,6 +419,23 @@ static int map_mouse(LPARAM lp, u32 *out)
     dest_rect(r.right, r.bottom, &x, &y, &w, &h);
     int mx = (short)LOWORD(lp), my = (short)HIWORD(lp);
     int gx = w ? (mx - x) * 640 / w : 0, gy = h ? (my - y) * 480 / h : 0;
+    win_panel_dead = 0;
+    {   /* widescreen panels moved (present.c): split - the officer panel at the
+           window's left edge, the inventory at its right edge, the console art
+           between them takes no clicks; hidden - the panel rows are 3D */
+        int present_hud_mode(void), l, t, r, b, mode = present_hud_mode();
+        if (!look_state && mode && dre_view_rect(&l, &t, &r, &b) && gy >= 252 && gy < 480 && x > 0) {
+            RECT cr; GetClientRect(hwnd, &cr);
+            if (mode == 2) gy = b - 1;
+            else if (gy < 460) {
+                int lx = mx * 640 / w, rx = (cr.right - mx) * 640 / w;
+                if (lx < 207) gx = lx;
+                else if (rx <= 640 - 434) gx = 640 - rx;
+                else if (gx < 207 || gx >= 434) win_panel_dead = 1;
+            } else if (mx < x || mx >= x + w) win_panel_dead = 1;
+            if (win_panel_dead) { gx = 320; gy = 470; }
+        }
+    }
     win_wide_gx = w ? (int)((mx - x) * 640 + (mx < x ? -(w - 1) : 0)) / w : 0;
     if (gx < 0) gx = 0;
     if (gx > 639) gx = 639;
@@ -459,6 +477,11 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (!(lp & (1 << 30))) present_toggle_wide();
             return 0;
         }
+        if (wp == VK_F3) {   /* panels hidden / shown (test) */
+            void present_toggle_hud(void);
+            if (!(lp & (1 << 30))) present_toggle_hud();
+            return 0;
+        }
         if (wp == 'Q' && dre_active()) {   /* mouse look on / off */
             void present_toggle_mouselook(void);
             if (!(lp & (1 << 30))) present_toggle_mouselook();
@@ -466,7 +489,7 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         win_input_count++; wasd_map(&wp, &lp, 1); keys[wp & 0xff] = 0x80; dik_event(lp, 1); wm_key(WM_KEYDOWN, (u32)wp, (u32)lp); return 0;
     case WM_KEYUP:
-        if (wp == VK_F1 || (wp == 'Q' && dre_active())) return 0;
+        if (wp == VK_F1 || wp == VK_F3 || (wp == 'Q' && dre_active())) return 0;
         wasd_map(&wp, &lp, 0); keys[wp & 0xff] = 0; dik_event(lp, 0); wm_key(WM_KEYUP, (u32)wp, (u32)lp); return 0;
     case WM_MOUSEWHEEL: di_mouse_wheel((short)HIWORD(wp)); return 0;
     case WM_CHAR: if (wasd_held || ((wp == 'q' || wp == 'Q') && dre_active())) return 0; wm_key(WM_CHAR, (u32)wp, (u32)lp); return 0;
@@ -488,7 +511,10 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_MBUTTONDOWN: case WM_MBUTTONUP:
         if (look_button(m == WM_RBUTTONDOWN || m == WM_RBUTTONUP, m == WM_RBUTTONDOWN)) return 0;
         if (look_state) glp = 320u | (126u << 16);   /* mouse look: clicks go to the crosshair */
-        else map_mouse(lp, &glp);
+        else {
+            map_mouse(lp, &glp);
+            if (win_panel_dead && (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN)) return 0;
+        }
         di_motion(glp);
         di_mouse_button(m <= WM_LBUTTONUP ? 0 : m <= WM_RBUTTONUP ? 1 : 2, m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN);
         if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN) { win_input_count++; SetCapture(h); keys[m == WM_LBUTTONDOWN ? VK_LBUTTON : VK_RBUTTON] = 0x80; }

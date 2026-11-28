@@ -14,6 +14,7 @@
 #include <string.h>
 #include <wchar.h>
 #include "rt.h"
+#include "console_art.h"
 
 int opt_fullscreen = 1, opt_filter = 2, opt_sharpen = 1, opt_fxaa = 0, opt_aspect = 0, opt_showfps = 0;
 /* Resolution: 0 = upscale straight to the window; 1-4 = upscale to N x
@@ -24,6 +25,9 @@ int opt_moviecolor = 1;
 int opt_moviefull = 1;     /* movies fill the screen (only the picture, no letterbox) */
 int opt_wide = 0;           /* away missions: 3D in the pillarbox of a wide window */
 int opt_mouselook = 0;      /* away missions: mouse look (Q) */
+int opt_hud = 0;            /* widescreen panels: 0 = in the middle, 1 = split to the sides (console art between) */
+int present_hud_mode(void);
+static int hud_hidden;      /* F3 (test): the panels hidden, the 3D down to the bottom */
 int opt_fov = 90;           /* away missions: horizontal field of view, degrees (90 = original) */
 int opt_render = 4;       /* internal resolution of the live 3D (1 = original) */   /* movies from the decoder in 24-bit colour instead of the game's 16-bit copy */
 static char ini_path[700];
@@ -34,6 +38,8 @@ static D3DPRESENT_PARAMETERS pp;
 static IDirect3DTexture9 *src_tex, *aa_tex, *up_tex;
 HiresLayer hires_layer;
 static IDirect3DTexture9 *ov_tex;   /* the N x 3D layer */
+static IDirect3DTexture9 *con_tex;  /* the console band of the split panels */
+static int con_w, con_h, con_tick = -1, con_key = -1;
 static int ov_w, ov_h;
 static IDirect3DSurface9 *aa_surf, *up_surf;
 static UINT up_w, up_h;
@@ -228,6 +234,7 @@ static void release_targets(void)
 {
     if (src_tex) { IDirect3DTexture9_Release(src_tex); src_tex = NULL; }
     if (ov_tex) { IDirect3DTexture9_Release(ov_tex); ov_tex = NULL; }
+    if (con_tex) { IDirect3DTexture9_Release(con_tex); con_tex = NULL; }
     if (aa_surf) { IDirect3DSurface9_Release(aa_surf); aa_surf = NULL; }
     if (aa_tex) { IDirect3DTexture9_Release(aa_tex); aa_tex = NULL; }
     if (up_surf) { IDirect3DSurface9_Release(up_surf); up_surf = NULL; }
@@ -383,6 +390,60 @@ void present_dest_rect(int cw, int ch, int *dx, int *dy, int *dw, int *dh)
 }
 
 /* returns 0 when Direct3D is not available (window.c falls back to GDI) */
+/* Split panels (widescreen, Video > Panels > Split to the sides): the
+   officer panel at the window's left edge, the inventory at its right edge,
+   the phaser bar / viewscreen and the subtitle line in place; the gaps
+   between them get the console art (console_art.c). window.c maps clicks
+   the same way (present_split_geom). */
+#define HUD_BOTTOM 460
+#define HUD_LEFT_END 207       /* officer panel: x 0..207 */
+#define HUD_RIGHT_START 434    /* inventory: x 434..640 */
+static uint32_t *con_px;
+static void draw_split_panels(UINT cw, int dx, int dy, int dw, int dh, UINT uw, UINT uh)
+{
+    int wy0 = dy + HUD_TOP * dh / 480, wy1 = dy + HUD_BOTTOM * dh / 480, wb = dy + dh;
+    int bw = (int)cw, bh = wb - wy0;
+    if (bw <= 0 || bh <= 0) return;
+    /* the console band behind */
+    int tick = (int)(GetTickCount() / 500);
+    int key = bw * 7919 + bh * 31 + dx;
+    if (con_tex && (con_w != bw || con_h != bh)) { IDirect3DTexture9_Release(con_tex); con_tex = NULL; }
+    if (!con_tex && SUCCEEDED(IDirect3DDevice9_CreateTexture(dev, bw, bh, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &con_tex, NULL))) {
+        con_w = bw; con_h = bh; con_tick = -1;
+    }
+    if (!con_tex) return;
+    if (tick != con_tick || key != con_key) {
+        con_px = realloc(con_px, (size_t)bw * bh * 4);
+        float s = dw / 640.0f;
+        ConsoleGeom g = { s, (int)(HUD_LEFT_END * s), dx + (int)(HUD_LEFT_END * s),
+                          dx + (int)(HUD_RIGHT_START * s), bw - (int)((640 - HUD_RIGHT_START) * s),
+                          wy1 - wy0, dx, dx + dw };
+        console_art_draw(con_px, bw, bh, bw, &g, tick);
+        D3DLOCKED_RECT lr;
+        if (SUCCEEDED(IDirect3DTexture9_LockRect(con_tex, 0, &lr, NULL, D3DLOCK_DISCARD))) {
+            for (int y = 0; y < bh; y++) memcpy((u8 *)lr.pBits + y * lr.Pitch, con_px + (size_t)y * bw, (size_t)bw * 4);
+            IDirect3DTexture9_UnlockRect(con_tex, 0);
+        }
+        con_tick = tick; con_key = key;
+    }
+    D3DVIEWPORT9 vb = {0, (DWORD)wy0, (DWORD)bw, (DWORD)bh, 0, 1};
+    blit_part(con_tex, bw, bh, ps_copy, vb, 0, 0.0f, 0.0f, 1.0f, 1.0f);
+    /* the panels over it */
+    struct { int sx0, sy0, sx1, sy1, wx0; } part[4] = {
+        { 0, HUD_TOP, HUD_LEFT_END, HUD_BOTTOM, 0 },
+        { HUD_RIGHT_START, HUD_TOP, 640, HUD_BOTTOM, (int)cw - (640 - HUD_RIGHT_START) * dw / 640 },
+        { HUD_LEFT_END, HUD_TOP, HUD_RIGHT_START, HUD_BOTTOM, dx + HUD_LEFT_END * dw / 640 },
+        { 0, HUD_BOTTOM, 640, 480, dx },
+    };
+    for (int i = 0; i < 4; i++) {
+        int py0 = dy + part[i].sy0 * dh / 480, py1 = dy + part[i].sy1 * dh / 480;
+        int ww = (part[i].sx1 - part[i].sx0) * dw / 640;
+        D3DVIEWPORT9 vp = {(DWORD)part[i].wx0, (DWORD)py0, (DWORD)ww, (DWORD)(py1 - py0), 0, 1};
+        blit_part(up_tex, uw, uh, ps_copy, vp, 1, part[i].sx0 / 640.0f, part[i].sy0 / 480.0f,
+                  part[i].sx1 / 640.0f, part[i].sy1 / 480.0f);
+    }
+}
+
 int present_rgb(const u32 *pix, int sw, int sh)
 {
     /* the shape of the picture: 640x480 (or N x of it) is 4:3; anything else as it is */
@@ -486,7 +547,9 @@ int present_rgb(const u32 *pix, int sw, int sh)
             IDirect3DDevice9_SetRenderState(dev, D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
             blit(ov_tex, ov_w, ov_h, ps_alpha, vo, 1);
             IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHABLENDENABLE, FALSE);
-            if (hires_layer.split && up_tex) {
+            if (hires_layer.split && up_tex && present_hud_mode() == 1 && dx > 0)
+                draw_split_panels(cw, dx, dy, dw, dh, uw, uh);
+            else if (hires_layer.split && up_tex && present_hud_mode() == 0) {
                 /* the panels over the 3D, in their place */
                 int wy0 = dy + HUD_TOP * dh / 480;
                 D3DVIEWPORT9 vp = {(DWORD)dx, (DWORD)wy0, (DWORD)dw, (DWORD)(dy + dh - wy0), 0, 1};
@@ -530,7 +593,10 @@ void settings_load(void)
     opt_render = ini_int("video", "RenderScale", 4, 1, 4);
     opt_mouselook = ini_int("video", "MouseLook", 0, 0, 1);
     opt_wide = ini_int("video", "Widescreen3D", 1, 0, 1);
+    opt_hud = ini_int("video", "Panels", 0, 0, 1);
     opt_fov = ini_int("video", "Fov", 90, 90, 120);
+    if (getenv(ENV("PANELS"))) opt_hud = atoi(getenv(ENV("PANELS"))) != 0;
+    if (getenv(ENV("HUDHIDE"))) hud_hidden = atoi(getenv(ENV("HUDHIDE"))) != 0;
     if (getenv(ENV("MOUSELOOK"))) opt_mouselook = atoi(getenv(ENV("MOUSELOOK"))) != 0;
     if (getenv(ENV("MOVIECOLOR"))) opt_moviecolor = atoi(getenv(ENV("MOVIECOLOR"))) != 0;
     if (getenv(ENV("MOVIEFULL"))) opt_moviefull = atoi(getenv(ENV("MOVIEFULL"))) != 0;
@@ -564,13 +630,14 @@ static void settings_save(void)
     put("RenderScale", opt_render);
     put("MouseLook", opt_mouselook);
     put("Widescreen3D", opt_wide);
+    put("Panels", opt_hud);
     put("Fov", opt_fov);
 }
 
 /* ---------------- menu bar ---------------- */
 enum { ID_FILTER = 1000, ID_SHARP = 1010, ID_FXAA = 1020, ID_ASPECT = 1030, ID_WIN = 1040, ID_FULLSCREEN = 1050,
        ID_SHOWFPS = 1051, ID_CONTROLS = 1060, ID_ABOUT = 1061, ID_SCALE = 1070, ID_MOVIECOLOR = 1080, ID_RENDER = 1090, ID_MOVIEFULL = 1081,
-       ID_CLASSIC = 1100, ID_MOUSELOOK = 1101, ID_WIDE = 1102, ID_FOV = 1110 };
+       ID_CLASSIC = 1100, ID_MOUSELOOK = 1101, ID_WIDE = 1102, ID_FOV = 1110, ID_HUD = 1120 };
 static HMENU g_menu;
 static WINDOWPLACEMENT wpl = { sizeof wpl };
 
@@ -586,6 +653,7 @@ static void update_checks(void)
     CheckMenuItem(g_menu, ID_FULLSCREEN, MF_BYCOMMAND | (opt_fullscreen ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_SHOWFPS, MF_BYCOMMAND | (opt_showfps ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_WIDE, MF_BYCOMMAND | (opt_wide ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuRadioItem(g_menu, ID_HUD, ID_HUD + 1, ID_HUD + opt_hud, MF_BYCOMMAND);
     CheckMenuItem(g_menu, ID_MOUSELOOK, MF_BYCOMMAND | (opt_mouselook ? MF_CHECKED : MF_UNCHECKED));
     for (int k = 0; k < 4; k++) CheckMenuItem(g_menu, ID_FOV + k, MF_BYCOMMAND | (opt_fov == 90 + 10 * k ? MF_CHECKED : MF_UNCHECKED));
 }
@@ -616,6 +684,12 @@ static HMENU build_menu(void)
         AppendMenuW(rend, MF_STRING, ID_RENDER + s, t);
     }
     AppendMenuW(video, MF_STRING, ID_WIDE, L"&Widescreen\tF1");
+    {
+        HMENU hud = CreatePopupMenu();
+        AppendMenuW(hud, MF_STRING, ID_HUD + 0, L"In the &middle");
+        AppendMenuW(hud, MF_STRING, ID_HUD + 1, L"&Split to the sides");
+        AppendMenuW(video, MF_POPUP, (UINT_PTR)hud, L"Pa&nels (widescreen)");
+    }
     AppendMenuW(video, MF_POPUP, (UINT_PTR)rend, L"&3D quality");
     AppendMenuW(video, MF_POPUP, (UINT_PTR)asp, L"&Aspect Ratio");
     AppendMenuW(video, MF_POPUP, (UINT_PTR)pic, L"&Picture");
@@ -683,7 +757,8 @@ static const char *controls_text =
     "Away missions: arrow keys move and turn, the mouse aims and uses.\n"
     "Mouse look (Game menu, Q): the mouse turns, W/S/A/D move, the left button uses\n"
     "the item in hand (fires the phaser), the right button takes what is under the crosshair.\n"
-    "F1 (Video menu): widescreen on / off in the away missions.\n"
+    "F1 (Video menu): widescreen on / off in the away missions.  Video > Panels: in the middle or split to the sides.\n"
+    "F3: hide / show the panels (widescreen, a test).\n"
     "Esc: skip a movie / open the game's Options menu (save, load, quit).\n\n"
     "Alt+Enter: fullscreen / window.\n"
     "The menu bar (Video, Game, View, Help) is shown in window mode.";
@@ -703,6 +778,9 @@ void present_toggle_mouselook(void)
 }
 
 void present_toggle_wide(void) { opt_wide = !opt_wide; settings_save(); update_checks(); }
+void present_toggle_hud(void) { hud_hidden = !hud_hidden; rt_log("panels %s (F3)\n", hud_hidden ? "hidden" : "shown"); }
+/* the widescreen panel layout now: 0 in the middle, 1 split, 2 hidden */
+int present_hud_mode(void) { return hud_hidden ? 2 : opt_hud ? 1 : 0; }
 
 /* returns 1 if the command was ours */
 int present_menu_command(int id)
@@ -715,6 +793,7 @@ int present_menu_command(int id)
     else if (id == ID_MOVIEFULL) opt_moviefull = !opt_moviefull;
     else if (id == ID_MOUSELOOK) opt_mouselook = !opt_mouselook;
     else if (id == ID_WIDE) opt_wide = !opt_wide;
+    else if (id >= ID_HUD && id <= ID_HUD + 1) opt_hud = id - ID_HUD;
     else if (id >= ID_FOV && id < ID_FOV + 4) opt_fov = 90 + 10 * (id - ID_FOV);
     else if (id > ID_RENDER && id <= ID_RENDER + 4) opt_render = id - ID_RENDER;
     else if (id >= ID_SCALE && id <= ID_SCALE + 4) opt_scale = id - ID_SCALE;

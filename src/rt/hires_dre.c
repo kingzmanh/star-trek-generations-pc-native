@@ -449,7 +449,8 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
         static u32 *wl;
         int ext = wide_ext, Wl = (640 + 2 * ext) * n, Hl = 480 * n, oy = dst_y * n;
         int c0 = view_x0 - (ext + dst_x) * n;          /* the picture's column for layer column 0 */
-        int p_top = 252 * n, pm0 = ext * n, pm1 = (ext + 640) * n;
+        int present_hud_mode(void);
+        int p_top = present_hud_mode() == 2 ? Hl : 252 * n, pm0 = ext * n, pm1 = (ext + 640) * n;
         wl = realloc(wl, (size_t)Wl * Hl * 4);
         for (int lr = 0; lr < Hl; lr++) {
             u32 *o = wl + (size_t)lr * Wl;
