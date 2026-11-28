@@ -506,6 +506,51 @@ static int tex_upload(IDirect3DTexture9 **t, int *tw, int *th, int w, int h, con
     return 1;
 }
 
+/* the game's 8-bit art is dithered: each opaque pixel becomes the average
+   of itself and its neighbours of a similar colour (an edge-keeping blur),
+   so dither turns into shading while outlines and lights stay sharp */
+static void dither_smooth(const u32 *src, int w, int h, u32 *dst)
+{
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            u32 c = src[y * w + x];
+            if (!(c >> 24)) { dst[y * w + x] = c; continue; }
+            int cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255;
+            int r = cr * 4, g = cg * 4, b = cb * 4, n = 4;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    if ((!dx && !dy) || x + dx < 0 || x + dx >= w || y + dy < 0 || y + dy >= h) continue;
+                    u32 q = src[(y + dy) * w + x + dx];
+                    if (!(q >> 24)) continue;
+                    int qr = (q >> 16) & 255, qg = (q >> 8) & 255, qb = q & 255;
+                    if (abs(qr - cr) + abs(qg - cg) + abs(qb - cb) > 130) continue;
+                    int wgt = dx && dy ? 1 : 2;
+                    r += qr * wgt; g += qg * wgt; b += qb * wgt; n += wgt;
+                }
+            dst[y * w + x] = 0xff000000u | (u32)(r / n) << 16 | (u32)(g / n) << 8 | (u32)(b / n);
+        }
+}
+
+/* Scale2x (EPX): src w x h -> dst 2w x 2h */
+static void scale2x(const u32 *src, int w, int h, u32 *dst)
+{
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            u32 E = src[y * w + x];
+            u32 B = y > 0 ? src[(y - 1) * w + x] : E, H = y < h - 1 ? src[(y + 1) * w + x] : E;
+            u32 D = x > 0 ? src[y * w + x - 1] : E, F = x < w - 1 ? src[y * w + x + 1] : E;
+            u32 e0 = E, e1 = E, e2 = E, e3 = E;
+            if (B != H && D != F) {
+                if (D == B) e0 = D;
+                if (B == F) e1 = F;
+                if (D == H) e2 = D;
+                if (H == F) e3 = F;
+            }
+            u32 *o = dst + (size_t)(2 * y) * (2 * w) + 2 * x;
+            o[0] = e0; o[1] = e1; o[2 * w] = e2; o[2 * w + 1] = e3;
+        }
+}
+
 /* the weapon: anchored to the bottom, with the motion of a shooter's gun */
 static void draw_weapon(UINT cw, UINT ch, int dy, int dh)
 {
@@ -531,7 +576,20 @@ static void draw_weapon(UINT cw, UINT ch, int dy, int dh)
     if (target < -46 * s) target = -46 * s;
     sway += (target - sway) * (dt / 90.0f > 1 ? 1 : dt / 90.0f);
     if (!dre_weapon.valid || !dre_weapon.pix) return;
-    if (!tex_upload(&wpn_tex, &wpn_tw, &wpn_th, dre_weapon.w, dre_weapon.h, dre_weapon.pix, dre_weapon.w)) return;
+    /* the game's sprite is 1x: Scale2x twice (pixel-art edges rounded off,
+       not blurred), then the texture is drawn smoothed */
+    static u32 *s2, *s4;
+    int w1 = dre_weapon.w, h1 = dre_weapon.h;
+    s2 = realloc(s2, (size_t)w1 * h1 * 16);
+    s4 = realloc(s4, (size_t)w1 * h1 * 64);
+    static u32 *sm;
+    sm = realloc(sm, (size_t)w1 * h1 * 4);
+    dither_smooth(dre_weapon.pix, w1, h1, sm);
+    dither_smooth(sm, w1, h1, s2);   /* twice (s2 as scratch) */
+    memcpy(sm, s2, (size_t)w1 * h1 * 4);
+    scale2x(sm, w1, h1, s2);
+    scale2x(s2, w1 * 2, h1 * 2, s4);
+    if (!tex_upload(&wpn_tex, &wpn_tw, &wpn_th, w1 * 4, h1 * 4, s4, w1 * 4)) return;
     float ws = s * 1.9f;
     float w = dre_weapon.w * ws, h = dre_weapon.h * ws;
     float off = (dre_weapon.x + dre_weapon.w * 0.5f) - dre_weapon.view_w * 0.5f;
@@ -782,6 +840,7 @@ void settings_load(void)
     opt_wide = ini_int("video", "Widescreen3D", 1, 0, 1);
     opt_hud = ini_int("video", "Panels", 0, 0, 2);
     opt_fov = ini_int("video", "Fov", 90, 90, 120);
+    if (getenv(ENV("ASPECT"))) opt_aspect = atoi(getenv(ENV("ASPECT"))) % 3;
     if (getenv(ENV("PANELS"))) opt_hud = atoi(getenv(ENV("PANELS"))) % 3;
     if (getenv(ENV("HUDHIDE")) && atoi(getenv(ENV("HUDHIDE")))) opt_hud = 2;
     if (getenv(ENV("MOUSELOOK"))) opt_mouselook = atoi(getenv(ENV("MOUSELOOK"))) != 0;

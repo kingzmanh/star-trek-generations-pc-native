@@ -157,6 +157,7 @@ void rt_out32(u32 port, u32 v, u32 at);
 void rt_load_seg(int idx, u16 sel);
 u32 rt_sel_limit(u16 sel);
 u32 rt_ramp_div(u32 *eax, int which);   /* game_tweaks.c: away-mission speed ramps keep their remainder */
+extern u32 dre_near;                    /* hires_dre.c: DRE walls near plane (16.16), subst in 4c7d00 */
 void rt_call(u32 target, u32 at);
 void rt_jump(u32 target, u32 at);
 void rt_unimpl(u32 at, const char *what);

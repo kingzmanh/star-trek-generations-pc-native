@@ -77,6 +77,7 @@ static void proj_apply(void)
     if (fov == 90 && eng_w == (int)W && eng_h == (int)H) {
         for (int i = 0; i < 8; i++) WR32(proj_addr[i], proj_orig[i]);
         proj_f = W * 0.5; proj_t = 1.0;
+        dre_near = 0x10000;
     } else {
         double t = tan(fov * 3.14159265358979 / 360.0), f = W * 0.5 / t;
         double r = eng_w * 0.5, cy = (H - 1) * 0.5;      /* the horizon row stays the view's */
@@ -94,6 +95,7 @@ static void proj_apply(void)
         WR32(0x575ec8u, (u32)(s32)((cy + 1.0) / f * 65536.0));
         WR32(0x575eccu, (u32)(s32)(-(eng_h - 1 - cy) / f * 65536.0));
         proj_f = f; proj_t = r / f;
+        dre_near = proj_t > 1.0 ? (u32)(65536.0 / proj_t) : 0x10000;
     }
     if (fov != proj_fov) { proj_fov = fov; rt_log("dre: field of view %d degrees\n", fov); }
 }
@@ -362,6 +364,7 @@ int dre_frame_pending(void) { return frame_n >= 2 && lo_copy && !dst_mem && now_
    430d89 (ra 430d8c) it is the weapon, at (x, y) in the view. */
 DreWeapon dre_weapon;
 u32 dre_fire_ms, dre_player;
+u32 dre_near = 0x10000;
 static int wpn_x, wpn_y;
 static u32 wpn_ms;
 #define WPN_LIFT 60   /* compact HUD: drawn this much higher, so the part below the view is there too */

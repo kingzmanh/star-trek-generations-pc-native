@@ -6,3 +6,8 @@
 43ba98 0x64 rt_ramp_div(&eax, 1)
 43bc5e 0x64 rt_ramp_div(&eax, 2)
 43bce1 0x64 rt_ramp_div(&eax, 3)
+# DRE walls: the near plane (z = 1.0) moves closer as the view gets wider than 90 degrees - else a wall
+# beside the player is cut away at the screen's edges (seen through) once the edge slope passes ~1.27
+4c7e63 0x10000 dre_near
+4c7e6f 0x10000 dre_near
+4c7eaf 0x10000 dre_near
