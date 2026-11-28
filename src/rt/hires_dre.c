@@ -499,9 +499,9 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
            cx + f X'/Z', rows around the horizon scaled by 1/Z'. */
         static u32 *wl;
         int ext = wide_ext, Wl = (640 + 2 * ext) * n, ox = (ext + dst_x) * n;
-        /* tall sides: the layer is the whole screen height, the panels go to
-           the sides over it (present.c) and the 3D fills the rest - also
-           over the game's own side bars and below the view */
+        /* tall sides: the layer is the whole screen height - the 3D also
+           over the game's own side bars and below the view beside the
+           panels, which present.c draws over it in their place */
         int split = side_h > H;
         int Hl = split ? 480 * n : H, oy = split ? dst_y * n : 0;   /* layer row of the view's first row */
         wl = realloc(wl, (size_t)Wl * Hl * 4);
@@ -530,9 +530,8 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
             col_b[lc] = (s64)floor(iz * 65536.0 + 0.5);
         }
         /* under the panels (split: drawn over it) nothing is needed */
-        int p_top = 252 * n, p_bot = 460 * n;
-        int pl_end = 207 * n, pr_start = Wl - (640 - 434) * n;
-        int pm0 = (ext + 207) * n, pm1 = (ext + 434) * n;
+        int p_top = 252 * n, p_bot = 480 * n;
+        int pm0 = ext * n, pm1 = (ext + 640) * n;
         const u32 blank = split ? 0xff000000u : 0;
         for (int lr = 0; lr < Hl; lr++) {
             u32 *o = wl + (size_t)lr * Wl;
@@ -545,7 +544,7 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
                     lc += W - 1;
                     continue;
                 }
-                if (under && (lc < pl_end || lc >= pr_start || (lc >= pm0 && lc < pm1))) { o[lc] = 0xff000000u; continue; }
+                if (under && lc >= pm0 && lc < pm1) { o[lc] = 0xff000000u; continue; }
                 const u8 *src = col_src[lc];
                 if (!src) { o[lc] = blank; continue; }
                 s64 v = (col_a[lc] + (s64)y * col_b[lc]) >> 16;

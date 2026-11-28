@@ -396,23 +396,6 @@ static int map_mouse(LPARAM lp, u32 *out)
     dest_rect(r.right, r.bottom, &x, &y, &w, &h);
     int mx = (short)LOWORD(lp), my = (short)HIWORD(lp);
     int gx = w ? (mx - x) * 640 / w : 0, gy = h ? (my - y) * 480 / h : 0;
-    {   /* widescreen layout (present.c): the officer panel is drawn at the
-           window's left edge, the inventory at its right edge - a click there
-           is a click on the panel; 3D where a panel used to be is 3D */
-        int present_split_ext(void);
-        int ext = present_split_ext();
-        if (ext >= 0 && gy >= 252 && gy < 460) {
-            int rw = 640 - 434;
-            int lx = w ? (mx - 0) * 640 / w : 0;                       /* from the window's left edge */
-            RECT cr; GetClientRect(hwnd, &cr);
-            int rx = w ? (cr.right - mx) * 640 / w : 0;                /* from its right edge */
-            if (lx < 207) gx = lx;
-            else if (rx <= rw) gx = 640 - rx;
-            else if (gx < 207 || gx >= 434) { gx = gx < 68 ? 68 : gx > 571 ? 571 : gx; gy = 251; }
-            *out = (u32)gx | ((u32)gy << 16);
-            return 1;
-        }
-    }
     if (gx < 0) gx = 0;
     if (gx > 639) gx = 639;
     if (gy < 0) gy = 0;
