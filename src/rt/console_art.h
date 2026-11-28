@@ -9,4 +9,8 @@ typedef struct {
     int mid0, mid1;       /* the bottom strip's middle (the subtitle line) */
 } ConsoleGeom;
 void console_art_draw(uint32_t *px, int w, int h, int pitch, const ConsoleGeom *g, int tick);
+void hud_clear(uint32_t *px, int w, int h, int pitch);
+void hud_frame(uint32_t *px, int w, int h, int pitch, int x0, int y0, int x1, int y1,
+               int right, const char *label, float s, int tick, int hot);
+void hud_label(uint32_t *px, int w, int h, int pitch, int x, int y, const char *label, float s, int right);
 #endif

@@ -266,6 +266,7 @@ void N_view_mouse(void)
 void N_player_update(void)
 {
     u32 p = cpu.r[R_ECX];
+    dre_player = p;
     {   /* test: <ENV>FLOAT=ms switches the floating mode on (the player's 440c72, as the mission script does) */
         static int done;
         const char *f = getenv(ENV("FLOAT"));

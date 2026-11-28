@@ -74,16 +74,34 @@ static const uint8_t digits[11][5] = {
     {7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 7, 1, 7}, {5, 5, 7, 1, 1},
     {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 1, 1, 1}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7}, {0, 0, 7, 0, 0},
 };
-/* text of digits and '-' (spaces skipped) at scale k; returns the width */
+static const uint8_t letters[26][5] = {
+    {2, 5, 7, 5, 5}, {6, 5, 6, 5, 6}, {3, 4, 4, 4, 3}, {6, 5, 5, 5, 6}, {7, 4, 6, 4, 7}, {7, 4, 6, 4, 4},
+    {3, 4, 5, 5, 3}, {5, 5, 7, 5, 5}, {7, 2, 2, 2, 7}, {1, 1, 1, 5, 2}, {5, 5, 6, 5, 5}, {4, 4, 4, 4, 7},
+    {5, 7, 7, 5, 5}, {6, 5, 5, 5, 5}, {2, 5, 5, 5, 2}, {6, 5, 6, 4, 4}, {2, 5, 5, 6, 3}, {6, 5, 6, 5, 5},
+    {3, 4, 2, 1, 6}, {7, 2, 2, 2, 2}, {5, 5, 5, 5, 7}, {5, 5, 5, 5, 2}, {5, 5, 7, 7, 5}, {5, 5, 2, 5, 5},
+    {5, 5, 2, 2, 2}, {7, 1, 2, 4, 7},
+};
+static const uint8_t *glyph(char ch)
+{
+    static const uint8_t dot[5] = {0, 0, 0, 0, 2}, colon[5] = {0, 2, 0, 2, 0};
+    if (ch >= '0' && ch <= '9') return digits[ch - '0'];
+    if (ch == '-') return digits[10];
+    if (ch >= 'A' && ch <= 'Z') return letters[ch - 'A'];
+    if (ch >= 'a' && ch <= 'z') return letters[ch - 'a'];
+    if (ch == '.') return dot;
+    if (ch == ':') return colon;
+    return NULL;
+}
+/* text (digits, letters, - . :) at scale k; returns the width */
 static int text(Canvas *c, int x, int y, int k, const char *s, uint32_t col, int draw)
 {
     int x0 = x;
     for (; *s; s++) {
-        int g = *s == '-' ? 10 : *s >= '0' && *s <= '9' ? *s - '0' : -1;
-        if (g >= 0 && draw)
+        const uint8_t *g = glyph(*s);
+        if (g && draw)
             for (int r = 0; r < 5; r++)
                 for (int b = 0; b < 3; b++)
-                    if (digits[g][r] & (4 >> b)) fill(c, x + b * k, y + r * k, x + (b + 1) * k, y + (r + 1) * k, col);
+                    if (g[r] & (4 >> b)) fill(c, x + b * k, y + r * k, x + (b + 1) * k, y + (r + 1) * k, col);
         x += 4 * k;
     }
     return x - x0 - k;
@@ -235,4 +253,66 @@ void console_art_draw(uint32_t *px, int w, int h, int pitch, const ConsoleGeom *
     gap(&c, gm->r0, gm->r1, gm->gap_h, s, 1, tick, 8);
     strip(&c, 0, gm->mid0, gm->gap_h, h, 0, k, 47213);
     strip(&c, gm->mid1, w, gm->gap_h, h, 1, k, 90377);
+}
+
+/* ---- the compact HUD's frames (Video > Panels > Compact HUD) ----
+   An LCARS frame around a widget: a bar along the top with a label, a
+   column down the outer side joined by a rounded elbow, a short foot at
+   the bottom. Drawn into a transparent overlay (alpha 0 elsewhere). */
+void hud_clear(uint32_t *px, int w, int h, int pitch)
+{
+    for (int y = 0; y < h; y++) memset(px + (size_t)y * pitch, 0, (size_t)w * 4);
+}
+
+void hud_frame(uint32_t *px, int w, int h, int pitch, int x0, int y0, int x1, int y1,
+               int right, const char *label, float s, int tick, int hot)
+{
+    Canvas c = {px, w, h, pitch};
+    int k = (int)(s + 0.5f); if (k < 1) k = 1;
+    int g = 2 * k, bar = 7 * k, col = 9 * k, r = 2 * bar;
+    uint32_t main = hot && (tick & 1) ? C_GOLD : C_ORANGE;
+    int fy0 = y0 - g - bar;                      /* top bar */
+    int cx0 = right ? x1 + g : x0 - g - col, cx1 = cx0 + col;   /* outer column */
+    /* the black plate behind the widget and the frame, a little transparent */
+    for (int y = fy0; y < y1 + g + bar / 2; y++) {
+        if (y < 0 || y >= h) continue;
+        for (int x = (right ? x0 - g : cx0); x < (right ? cx1 : x1 + g); x++)
+            if (x >= 0 && x < w) px[(size_t)y * pitch + x] = 0xd0000000u;
+    }
+    /* elbow + column */
+    round_rect(&c, cx0, fy0, cx1, y1 - 3 * bar, r, right ? 2 : 1, main);
+    if (right) fillet(&c, cx0 - 1, fy0 + bar, bar, -1, 1, main);
+    else fillet(&c, cx1, fy0 + bar, bar, 1, 1, main);
+    /* the column's lower pieces */
+    fill(&c, cx0, y1 - 3 * bar + g, cx1, y1 - bar, C_LILAC);
+    round_rect(&c, cx0, y1 - bar + g, cx1, y1 + g + bar / 2, bar / 2, right ? 8 : 4, C_PURPLE);
+    /* top bar with the label */
+    int tw = label ? text(&c, 0, 0, k, label, 0, 0) : 0;
+    int bx0 = right ? x0 - g : cx1, bx1 = right ? cx0 : x1 + g;
+    if (label && tw + 6 * g < bx1 - bx0) {
+        int ty = fy0 + (bar - 5 * k) / 2;
+        if (right) {
+            int lx = bx0 + 2 * g;
+            round_rect(&c, bx0, fy0, lx - g / 2, fy0 + bar, bar / 2, 1 | 4, C_LILAC);
+            text(&c, lx, ty, k, label, main, 1);
+            fill(&c, lx + tw + g, fy0, bx1, fy0 + bar, main);
+        } else {
+            int lx = bx1 - 2 * g - tw;
+            fill(&c, bx0, fy0, lx - g, fy0 + bar, main);
+            text(&c, lx, ty, k, label, main, 1);
+            round_rect(&c, lx + tw + g, fy0, bx1, fy0 + bar, bar / 2, 2 | 8, C_LILAC);
+        }
+    } else fill(&c, bx0, fy0, bx1, fy0 + bar, main);
+}
+
+/* a short label on its own (a hint), in LCARS colours on a black pill */
+void hud_label(uint32_t *px, int w, int h, int pitch, int x, int y, const char *label, float s, int right)
+{
+    Canvas c = {px, w, h, pitch};
+    int k = (int)(s + 0.5f); if (k < 1) k = 1;
+    int tw = text(&c, 0, 0, k, label, 0, 0), bar = 7 * k, g = 2 * k;
+    int x0 = right ? x - tw - 4 * g - bar : x, x1 = x0 + tw + 4 * g + bar;
+    round_rect(&c, x0, y, x1, y + bar, bar / 2, 1 | 2 | 4 | 8, 0xd0000000u);
+    round_rect(&c, right ? x1 - bar : x0, y, right ? x1 : x0 + bar, y + bar, bar / 2, right ? (2 | 8) : (1 | 4), C_BLUE);
+    text(&c, right ? x0 + 2 * g : x0 + bar + 2 * g, y + (bar - 5 * k) / 2, k, label, C_PEACH, 1);
 }

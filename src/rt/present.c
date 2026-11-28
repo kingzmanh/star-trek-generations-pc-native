@@ -25,9 +25,9 @@ int opt_moviecolor = 1;
 int opt_moviefull = 1;     /* movies fill the screen (only the picture, no letterbox) */
 int opt_wide = 0;           /* away missions: 3D in the pillarbox of a wide window */
 int opt_mouselook = 0;      /* away missions: mouse look (Q) */
-int opt_hud = 0;            /* widescreen panels: 0 = in the middle, 1 = split to the sides (console art between) */
+int opt_hud = 0;            /* widescreen panels: 0 = in the middle, 1 = split to the sides (console art between), 2 = compact HUD */
 int present_hud_mode(void);
-static int hud_hidden;      /* F3 (test): the panels hidden, the 3D down to the bottom */
+static int hud_prev = 0;    /* F3: the layout to go back to from the compact HUD */
 int opt_fov = 90;           /* away missions: horizontal field of view, degrees (90 = original) */
 int opt_render = 4;       /* internal resolution of the live 3D (1 = original) */   /* movies from the decoder in 24-bit colour instead of the game's 16-bit copy */
 static char ini_path[700];
@@ -39,6 +39,11 @@ static IDirect3DTexture9 *src_tex, *aa_tex, *up_tex;
 HiresLayer hires_layer;
 static IDirect3DTexture9 *ov_tex;   /* the N x 3D layer */
 static IDirect3DTexture9 *con_tex;  /* the console band of the split panels */
+static IDirect3DTexture9 *hud_tex, *wpn_tex;
+static int hud_tw, hud_th, wpn_tw, wpn_th, hud_key = -1;
+static int inv_open, inv_ml;
+static u32 inv_close_at;
+void present_toggle_inventory(void);
 static int con_w, con_h, con_tick = -1, con_key = -1;
 static int ov_w, ov_h;
 static IDirect3DSurface9 *aa_surf, *up_surf;
@@ -235,6 +240,8 @@ static void release_targets(void)
     if (src_tex) { IDirect3DTexture9_Release(src_tex); src_tex = NULL; }
     if (ov_tex) { IDirect3DTexture9_Release(ov_tex); ov_tex = NULL; }
     if (con_tex) { IDirect3DTexture9_Release(con_tex); con_tex = NULL; }
+    if (hud_tex) { IDirect3DTexture9_Release(hud_tex); hud_tex = NULL; hud_key = -1; }
+    if (wpn_tex) { IDirect3DTexture9_Release(wpn_tex); wpn_tex = NULL; }
     if (aa_surf) { IDirect3DSurface9_Release(aa_surf); aa_surf = NULL; }
     if (aa_tex) { IDirect3DTexture9_Release(aa_tex); aa_tex = NULL; }
     if (up_surf) { IDirect3DSurface9_Release(up_surf); up_surf = NULL; }
@@ -444,6 +451,184 @@ static void draw_split_panels(UINT cw, int dx, int dy, int dw, int dh, UINT uw, 
     }
 }
 
+/* Compact HUD (widescreen, Video > Panels > Compact HUD, F3): no panels -
+   the 3D down to the bottom, the weapon at the screen's bottom like in a
+   shooter (bobbing while walking, kicking on a shot, swaying on turns), and
+   small LCARS-framed pieces of the game's own panels: the officer bottom
+   left, the power bar bottom right, the viewscreen top right while its
+   picture changes (someone calling), the subtitles at the top while there
+   are any, the inventory on Tab.  Rectangles in the 640x480 screen: */
+#define SRC_OFF   0, 252, 207, 460
+#define SRC_PWR   218, 253, 432, 298
+#define SRC_COMM  214, 302, 434, 460
+#define SRC_INV   434, 252, 640, 460
+typedef struct { int x0, y0, x1, y1; } Rect;
+static struct { Rect off, pwr, comm, inv, hint; int comm_on, valid; } cl;
+static u32 *hud_px;
+static u32 comm_sum, comm_ms;
+
+static void part_to(UINT uw, UINT uh, int sx0, int sy0, int sx1, int sy1, Rect d)
+{
+    if (d.x1 <= d.x0 || d.y1 <= d.y0) return;
+    D3DVIEWPORT9 vp = {(DWORD)d.x0, (DWORD)d.y0, (DWORD)(d.x1 - d.x0), (DWORD)(d.y1 - d.y0), 0, 1};
+    blit_part(up_tex, uw, uh, ps_copy, vp, 1, sx0 / 640.0f, sy0 / 480.0f, sx1 / 640.0f, sy1 / 480.0f);
+}
+
+/* a premultiplied ARGB texture drawn over what is there, clipped to the window */
+static void draw_alpha(IDirect3DTexture9 *t, int tw, int th, float x0, float y0, float x1, float y1, UINT cw, UINT ch, int linear)
+{
+    float u0 = 0, v0 = 0, u1 = 1, v1 = 1;
+    if (x1 <= x0 || y1 <= y0) return;
+    if (x0 < 0) { u0 = -x0 / (x1 - x0); x0 = 0; }
+    if (y0 < 0) { v0 = -y0 / (y1 - y0); y0 = 0; }
+    if (x1 > cw) { u1 = 1 - (x1 - cw) / (x1 - x0) * (1 - u0); x1 = (float)cw; }
+    if (y1 > ch) { v1 = 1 - (y1 - ch) / (y1 - y0) * (1 - v0); y1 = (float)ch; }
+    if ((int)x1 - (int)x0 < 1 || (int)y1 - (int)y0 < 1) return;
+    D3DVIEWPORT9 vp = {(DWORD)x0, (DWORD)y0, (DWORD)((int)x1 - (int)x0), (DWORD)((int)y1 - (int)y0), 0, 1};
+    IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHABLENDENABLE, TRUE);
+    IDirect3DDevice9_SetRenderState(dev, D3DRS_SRCBLEND, D3DBLEND_ONE);
+    IDirect3DDevice9_SetRenderState(dev, D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    blit_part(t, tw, th, ps_alpha, vp, linear, u0, v0, u1, v1);
+    IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHABLENDENABLE, FALSE);
+}
+
+static int tex_upload(IDirect3DTexture9 **t, int *tw, int *th, int w, int h, const u32 *px, int pitch)
+{
+    if (*t && (*tw != w || *th != h)) { IDirect3DTexture9_Release(*t); *t = NULL; }
+    if (!*t) {
+        if (FAILED(IDirect3DDevice9_CreateTexture(dev, w, h, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, t, NULL))) return 0;
+        *tw = w; *th = h;
+    }
+    D3DLOCKED_RECT lr;
+    if (FAILED(IDirect3DTexture9_LockRect(*t, 0, &lr, NULL, D3DLOCK_DISCARD))) return 0;
+    for (int y = 0; y < h; y++) memcpy((u8 *)lr.pBits + y * lr.Pitch, px + (size_t)y * pitch, (size_t)w * 4);
+    IDirect3DTexture9_UnlockRect(*t, 0);
+    return 1;
+}
+
+/* the weapon: anchored to the bottom, with the motion of a shooter's gun */
+static void draw_weapon(UINT cw, UINT ch, int dy, int dh)
+{
+    static float phase, amp, kick, sway;
+    static u32 last_t, last_fire;
+    static u16 last_head;
+    u32 t = now_ms();
+    float dt = last_t ? (float)(t - last_t) : 16.0f;
+    if (dt > 100) dt = 100;
+    last_t = t;
+    float s = dh / 480.0f;
+    int moving = 0;
+    if (dre_player) moving = RD32(dre_player + 0xf8) != 0 || RD32(dre_player + 0x100) != 0;
+    amp += ((moving ? 1.0f : 0.0f) - amp) * (dt / 160.0f > 1 ? 1 : dt / 160.0f);
+    phase += dt * 0.0095f;
+    if (dre_fire_ms != last_fire) { last_fire = dre_fire_ms; kick = 1.0f; }
+    kick *= expf(-dt / 110.0f);
+    u16 head = RD16(0x57d9c8);
+    float turn = (float)(s16)(u16)(head - last_head);
+    last_head = head;
+    float target = turn * 0.012f * s;
+    if (target > 46 * s) target = 46 * s;
+    if (target < -46 * s) target = -46 * s;
+    sway += (target - sway) * (dt / 90.0f > 1 ? 1 : dt / 90.0f);
+    if (!dre_weapon.valid || !dre_weapon.pix) return;
+    if (!tex_upload(&wpn_tex, &wpn_tw, &wpn_th, dre_weapon.w, dre_weapon.h, dre_weapon.pix, dre_weapon.w)) return;
+    float ws = s * 1.9f;
+    float w = dre_weapon.w * ws, h = dre_weapon.h * ws;
+    float off = (dre_weapon.x + dre_weapon.w * 0.5f) - dre_weapon.view_w * 0.5f;
+    float A = 13 * s;
+    float cx = cw * 0.5f + off * s * 1.3f + cosf(phase) * A * amp + sway;
+    /* the game's own cut-off line (the view's bottom before the lift) goes
+       REVEAL rows below the screen's bottom: that much more of the gun shows */
+    const float REVEAL = 30;
+    float cut = (float)(dre_weapon.view_h - dre_weapon.lift);
+    float top = (float)(dy + dh) + (dre_weapon.y - cut - REVEAL) * ws;
+    if (top + h < dy + dh + 2 * s) top = dy + dh + 2 * s - h;   /* never its own bottom edge on screen */
+    top += fabsf(sinf(phase)) * A * 0.75f * amp + kick * 26 * s;
+    draw_alpha(wpn_tex, wpn_tw, wpn_th, cx - w / 2, top, cx + w / 2, top + h, cw, ch, 1);
+}
+
+static void draw_compact(UINT cw, UINT ch, int dx, int dy, int dw, int dh, UINT uw, UINT uh, const u32 *pix, int sw, int sh)
+{
+    float s = dh / 480.0f;
+    int k = (int)(s + 0.5f); if (k < 1) k = 1;
+    int m = (int)(16 * s), fc = 12 * k;   /* margin, frame column */
+    int bottom = dy + dh;
+    if (inv_close_at && now_ms() >= inv_close_at) { inv_close_at = 0; if (inv_open) present_toggle_inventory(); }
+    /* the viewscreen: shown while its picture changes, and 5 s after */
+    if (pix && sw == 640 && sh >= 480) {
+        u32 sum = 0;
+        for (int y = 302; y < 460; y += 3)
+            for (int x = 214; x < 434; x += 3) sum = sum * 31 + (pix[y * sw + x] & 0xf0f0f0);
+        if (sum != comm_sum) { if (comm_sum) comm_ms = now_ms(); comm_sum = sum; }
+    }
+    int comm_on = comm_ms && now_ms() - comm_ms < 5000;
+    /* subtitles: the lit columns of the bottom line */
+    int sx0 = 640, sx1 = -1;
+    if (pix && sw == 640 && sh >= 480)
+        for (int y = 462; y < 479; y += 2)
+            for (int x = 0; x < 640; x++) {
+                u32 c = pix[y * sw + x];
+                if (((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255) > 150) { if (x < sx0) sx0 = x; if (x > sx1) sx1 = x; }
+            }
+    /* layout */
+    float hs = s * 0.52f;
+    cl.off = (Rect){ m + fc, bottom - m - (int)(208 * hs), m + fc + (int)(207 * hs), bottom - m };
+    float ps = s * 0.72f;
+    cl.pwr = (Rect){ (int)cw - m - fc - (int)(214 * ps), bottom - m - (int)(45 * ps), (int)cw - m - fc, bottom - m };
+    float cs = s * 0.6f;
+    cl.comm = (Rect){ (int)cw - m - fc - (int)(220 * cs), dy + m + 10 * k, (int)cw - m - fc, dy + m + 10 * k + (int)(158 * cs) };
+    cl.inv = (Rect){ (int)cw - m - fc - (int)(206 * s), dy + (dh - (int)(208 * s)) / 2, (int)cw - m - fc, dy + (dh - (int)(208 * s)) / 2 + (int)(208 * s) };
+    cl.comm_on = comm_on;
+    cl.valid = 1;
+    /* the weapon first: the HUD goes over it */
+    draw_weapon(cw, ch, dy, dh);
+    /* the frames (an overlay, redrawn when something about it changes) */
+    int tick = (int)(now_ms() / 500);
+    int key = (int)cw * 131 + (int)ch * 7 + comm_on * 3 + inv_open * 5 + (tick & 1) * 11;
+    if (key != hud_key || !hud_tex) {
+        hud_px = realloc(hud_px, (size_t)cw * ch * 4);
+        hud_clear(hud_px, cw, ch, cw);
+        hud_frame(hud_px, cw, ch, cw, cl.off.x0, cl.off.y0, cl.off.x1, cl.off.y1, 0, "OFFICER", s, tick, 0);
+        hud_frame(hud_px, cw, ch, cw, cl.pwr.x0, cl.pwr.y0, cl.pwr.x1, cl.pwr.y1, 1, "POWER", s, tick, 0);
+        if (comm_on) hud_frame(hud_px, cw, ch, cw, cl.comm.x0, cl.comm.y0, cl.comm.x1, cl.comm.y1, 1, "VIEWSCREEN", s, tick, 1);
+        if (inv_open) hud_frame(hud_px, cw, ch, cw, cl.inv.x0, cl.inv.y0, cl.inv.x1, cl.inv.y1, 1, "INVENTORY", s, tick, 0);
+        else hud_label(hud_px, cw, ch, cw, cl.pwr.x1 + fc, cl.pwr.y0 - 24 * k, "TAB  INVENTORY", s, 1);
+        if (tex_upload(&hud_tex, &hud_tw, &hud_th, cw, ch, hud_px, cw)) hud_key = key;
+    }
+    if (hud_tex) draw_alpha(hud_tex, hud_tw, hud_th, 0, 0, (float)cw, (float)ch, cw, ch, 0);
+    /* the game's own pieces in them */
+    part_to(uw, uh, SRC_OFF, cl.off);
+    part_to(uw, uh, SRC_PWR, cl.pwr);
+    if (comm_on) part_to(uw, uh, SRC_COMM, cl.comm);
+    if (inv_open) part_to(uw, uh, SRC_INV, cl.inv);
+    if (sx1 >= sx0) {
+        sx0 = sx0 > 4 ? sx0 - 4 : 0; sx1 = sx1 < 635 ? sx1 + 5 : 640;
+        int w = (int)((sx1 - sx0) * s), x0 = ((int)cw - w) / 2;
+        part_to(uw, uh, sx0, 460, sx1, 480, (Rect){ x0, dy + m / 2, x0 + w, dy + m / 2 + (int)(20 * s) });
+    }
+}
+
+/* window.c: what the pointer is on in the compact HUD - 1 the inventory
+   (gx, gy: there in the game's screen), 2 another piece (not the game's), 0 the 3D */
+int present_compact_hit(int mx, int my, int *gx, int *gy)
+{
+    if (!cl.valid || opt_hud != 2) return 0;
+    Rect r = cl.inv;
+    if (inv_open && mx >= r.x0 && mx < r.x1 && my >= r.y0 && my < r.y1) {
+        *gx = 434 + (mx - r.x0) * 206 / (r.x1 - r.x0);
+        *gy = 252 + (my - r.y0) * 208 / (r.y1 - r.y0);
+        return 1;
+    }
+    Rect pieces[3] = { cl.off, cl.pwr, cl.comm };
+    for (int i = 0; i < 3; i++) {
+        if (i == 2 && !cl.comm_on) continue;
+        Rect q = pieces[i];
+        int e = 24;
+        if (mx >= q.x0 - e && mx < q.x1 + e && my >= q.y0 - e && my < q.y1 + e) return 2;
+    }
+    return 0;
+}
+
 int present_rgb(const u32 *pix, int sw, int sh)
 {
     /* the shape of the picture: 640x480 (or N x of it) is 4:3; anything else as it is */
@@ -549,6 +734,8 @@ int present_rgb(const u32 *pix, int sw, int sh)
             IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHABLENDENABLE, FALSE);
             if (hires_layer.split && up_tex && present_hud_mode() == 1 && dx > 0)
                 draw_split_panels(cw, dx, dy, dw, dh, uw, uh);
+            else if (hires_layer.split && up_tex && present_hud_mode() == 2)
+                draw_compact(cw, ch, dx, dy, dw, dh, uw, uh, pix, sw, sh);
             else if (hires_layer.split && up_tex && present_hud_mode() == 0) {
                 /* the panels over the 3D, in their place */
                 int wy0 = dy + HUD_TOP * dh / 480;
@@ -593,10 +780,10 @@ void settings_load(void)
     opt_render = ini_int("video", "RenderScale", 4, 1, 4);
     opt_mouselook = ini_int("video", "MouseLook", 0, 0, 1);
     opt_wide = ini_int("video", "Widescreen3D", 1, 0, 1);
-    opt_hud = ini_int("video", "Panels", 0, 0, 1);
+    opt_hud = ini_int("video", "Panels", 0, 0, 2);
     opt_fov = ini_int("video", "Fov", 90, 90, 120);
-    if (getenv(ENV("PANELS"))) opt_hud = atoi(getenv(ENV("PANELS"))) != 0;
-    if (getenv(ENV("HUDHIDE"))) hud_hidden = atoi(getenv(ENV("HUDHIDE"))) != 0;
+    if (getenv(ENV("PANELS"))) opt_hud = atoi(getenv(ENV("PANELS"))) % 3;
+    if (getenv(ENV("HUDHIDE")) && atoi(getenv(ENV("HUDHIDE")))) opt_hud = 2;
     if (getenv(ENV("MOUSELOOK"))) opt_mouselook = atoi(getenv(ENV("MOUSELOOK"))) != 0;
     if (getenv(ENV("MOVIECOLOR"))) opt_moviecolor = atoi(getenv(ENV("MOVIECOLOR"))) != 0;
     if (getenv(ENV("MOVIEFULL"))) opt_moviefull = atoi(getenv(ENV("MOVIEFULL"))) != 0;
@@ -653,7 +840,7 @@ static void update_checks(void)
     CheckMenuItem(g_menu, ID_FULLSCREEN, MF_BYCOMMAND | (opt_fullscreen ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_SHOWFPS, MF_BYCOMMAND | (opt_showfps ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_WIDE, MF_BYCOMMAND | (opt_wide ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuRadioItem(g_menu, ID_HUD, ID_HUD + 1, ID_HUD + opt_hud, MF_BYCOMMAND);
+    CheckMenuRadioItem(g_menu, ID_HUD, ID_HUD + 2, ID_HUD + opt_hud, MF_BYCOMMAND);
     CheckMenuItem(g_menu, ID_MOUSELOOK, MF_BYCOMMAND | (opt_mouselook ? MF_CHECKED : MF_UNCHECKED));
     for (int k = 0; k < 4; k++) CheckMenuItem(g_menu, ID_FOV + k, MF_BYCOMMAND | (opt_fov == 90 + 10 * k ? MF_CHECKED : MF_UNCHECKED));
 }
@@ -688,6 +875,7 @@ static HMENU build_menu(void)
         HMENU hud = CreatePopupMenu();
         AppendMenuW(hud, MF_STRING, ID_HUD + 0, L"In the &middle");
         AppendMenuW(hud, MF_STRING, ID_HUD + 1, L"&Split to the sides");
+        AppendMenuW(hud, MF_STRING, ID_HUD + 2, L"&Compact HUD\tF3");
         AppendMenuW(video, MF_POPUP, (UINT_PTR)hud, L"Pa&nels (widescreen)");
     }
     AppendMenuW(video, MF_POPUP, (UINT_PTR)rend, L"&3D quality");
@@ -758,7 +946,7 @@ static const char *controls_text =
     "Mouse look (Game menu, Q): the mouse turns, W/S/A/D move, the left button uses\n"
     "the item in hand (fires the phaser), the right button takes what is under the crosshair.\n"
     "F1 (Video menu): widescreen on / off in the away missions.  Video > Panels: in the middle or split to the sides.\n"
-    "F3: hide / show the panels (widescreen, a test).\n"
+    "F3: the compact HUD on / off (widescreen): the weapon at the bottom, small panels; Tab: inventory.\n"
     "Esc: skip a movie / open the game's Options menu (save, load, quit).\n\n"
     "Alt+Enter: fullscreen / window.\n"
     "The menu bar (Video, Game, View, Help) is shown in window mode.";
@@ -778,9 +966,26 @@ void present_toggle_mouselook(void)
 }
 
 void present_toggle_wide(void) { opt_wide = !opt_wide; settings_save(); update_checks(); }
-void present_toggle_hud(void) { hud_hidden = !hud_hidden; rt_log("panels %s (F3)\n", hud_hidden ? "hidden" : "shown"); }
-/* the widescreen panel layout now: 0 in the middle, 1 split, 2 hidden */
-int present_hud_mode(void) { return hud_hidden ? 2 : opt_hud ? 1 : 0; }
+void present_toggle_inventory(void)
+{
+    inv_open = !inv_open;
+    inv_close_at = 0;
+    if (inv_open) { inv_ml = opt_mouselook; opt_mouselook = 0; }   /* the pointer is needed to pick */
+    else if (inv_ml) { opt_mouselook = 1; inv_ml = 0; }
+    update_checks();
+}
+void present_inventory_clicked(void) { if (inv_open) inv_close_at = now_ms() + 250; }
+void present_toggle_hud(void)
+{
+    if (opt_hud == 2) opt_hud = hud_prev == 2 ? 0 : hud_prev;
+    else { hud_prev = opt_hud; opt_hud = 2; }
+    if (opt_hud != 2 && inv_open) present_toggle_inventory();
+    rt_log("panels: layout %d (F3)\n", opt_hud);
+    settings_save();
+    update_checks();
+}
+/* the widescreen panel layout now: 0 in the middle, 1 split, 2 compact HUD */
+int present_hud_mode(void) { return opt_hud; }
 
 /* returns 1 if the command was ours */
 int present_menu_command(int id)
@@ -793,7 +998,7 @@ int present_menu_command(int id)
     else if (id == ID_MOVIEFULL) opt_moviefull = !opt_moviefull;
     else if (id == ID_MOUSELOOK) opt_mouselook = !opt_mouselook;
     else if (id == ID_WIDE) opt_wide = !opt_wide;
-    else if (id >= ID_HUD && id <= ID_HUD + 1) opt_hud = id - ID_HUD;
+    else if (id >= ID_HUD && id <= ID_HUD + 2) { if (opt_hud != 2) hud_prev = opt_hud; opt_hud = id - ID_HUD; }
     else if (id >= ID_FOV && id < ID_FOV + 4) opt_fov = 90 + 10 * (id - ID_FOV);
     else if (id > ID_RENDER && id <= ID_RENDER + 4) opt_render = id - ID_RENDER;
     else if (id >= ID_SCALE && id <= ID_SCALE + 4) opt_scale = id - ID_SCALE;

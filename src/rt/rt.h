@@ -115,6 +115,12 @@ int thr_wait_handle(u32 h, u32 ms);   /* 1 = signalled (acquired), 0 = timeout *
    pix = w x h ARGB (alpha 0 = keep the frame), over rectangle x,y,rw,rh of the frame */
 typedef struct { const u32 *pix; int w, h; int x, y, rw, rh; int valid; int split; } HiresLayer;   /* split: widescreen layout, the panels go to the sides (present.c) */
 extern HiresLayer hires_layer;
+/* compact HUD: the weapon taken out of the 3D view (hires_dre.c) - its
+   pixels (ARGB, premultiplied, 1x) and place in the view, the view's width */
+typedef struct { u32 *pix; int w, h, x, y, view_w, view_h, lift, valid; } DreWeapon;
+extern DreWeapon dre_weapon;
+extern u32 dre_fire_ms;      /* the last "use item" (a shot) */
+extern u32 dre_player;       /* the player object (game_tweaks.c) */
 
 /* registry (registry.c) */
 void reg_init(void);

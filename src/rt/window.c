@@ -172,6 +172,10 @@ static void script_init(void)
 
 static void key_event(u32 vk, int down)
 {
+    if ((vk == VK_TAB || vk == VK_F1 || vk == VK_F3) && hwnd) {   /* ours: through the window procedure */
+        SendMessageA(hwnd, down ? WM_KEYDOWN : WM_KEYUP, vk, down ? 1 : (LPARAM)0xc0000001u);
+        return;
+    }
     WPARAM w = vk;
     LPARAM l = down ? 1 : (LPARAM)0xc0000001u;
     wasd_map(&w, &l, down);
@@ -397,6 +401,7 @@ void present_frame32(const u32 *pix, int w, int h)
 int win_wide_gx = -100000;   /* the pointer's game x, not clamped (the widescreen sides) */
 int win_wide_gy;
 int win_panel_dead;   /* the pointer is on the console art: clicks are not the game's */
+int win_compact_inv;   /* the pointer is on the compact HUD's inventory */
 /* widescreen 3D, free aim: beside the view (the wide sides, and the 4:3
    screen's own columns left and right of it, 3D too now) the game gets the
    view's edge, so the view keeps the crosshair and the clicks; the aim
@@ -424,10 +429,19 @@ static int map_mouse(LPARAM lp, u32 *out)
            window's left edge, the inventory at its right edge, the console art
            between them takes no clicks; hidden - the panel rows are 3D */
         int present_hud_mode(void), l, t, r, b, mode = present_hud_mode();
-        if (!look_state && mode && dre_view_rect(&l, &t, &r, &b) && gy >= 252 && gy < 480 && x > 0) {
+        int present_compact_hit(int mx, int my, int *gx, int *gy);
+        win_compact_inv = 0;
+        if (!look_state && mode == 2 && dre_view_rect(&l, &t, &r, &b)) {
+            /* compact HUD: the inventory (Tab) takes clicks, the other pieces
+               none, the rest is 3D - below the view it aims at the view's last row */
+            int hx, hy, hit = present_compact_hit(mx, my, &hx, &hy);
+            if (hit == 1) { gx = hx; gy = hy; win_compact_inv = 1; }
+            else if (hit == 2) win_panel_dead = 1;
+            else if (gy >= b) gy = b - 1;
+            if (win_panel_dead) { gx = 320; gy = 470; }
+        } else if (!look_state && mode == 1 && dre_view_rect(&l, &t, &r, &b) && gy >= 252 && gy < 480 && x > 0) {
             RECT cr; GetClientRect(hwnd, &cr);
-            if (mode == 2) gy = b - 1;
-            else if (gy < 460) {
+            if (gy < 460) {
                 int lx = mx * 640 / w, rx = (cr.right - mx) * 640 / w;
                 if (lx < 207) gx = lx;
                 else if (rx <= 640 - 434) gx = 640 - rx;
@@ -477,7 +491,12 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (!(lp & (1 << 30))) present_toggle_wide();
             return 0;
         }
-        if (wp == VK_F3) {   /* panels hidden / shown (test) */
+        if (wp == VK_TAB && dre_active()) {   /* compact HUD: the inventory */
+            int present_hud_mode(void);
+            void present_toggle_inventory(void);
+            if (present_hud_mode() == 2) { if (!(lp & (1 << 30))) present_toggle_inventory(); return 0; }
+        }
+        if (wp == VK_F3) {   /* the compact HUD on / off */
             void present_toggle_hud(void);
             if (!(lp & (1 << 30))) present_toggle_hud();
             return 0;
@@ -514,6 +533,7 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         else {
             map_mouse(lp, &glp);
             if (win_panel_dead && (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN)) return 0;
+            if (win_compact_inv && m == WM_LBUTTONUP) { void present_inventory_clicked(void); present_inventory_clicked(); }
         }
         di_motion(glp);
         di_mouse_button(m <= WM_LBUTTONUP ? 0 : m <= WM_RBUTTONUP ? 1 : 2, m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN);
