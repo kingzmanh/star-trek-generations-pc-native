@@ -69,6 +69,7 @@ static const u32 hdep_addr[7] = { 0x57bed0u, 0x57aa6cu, 0x57bec4u, 0x57aeb0u, 0x
 static u32 hdep_norm[7];          /* for the original height */
 static int tall_h;                /* rows the engine is sized for (0: the original only) */
 static int tall_now;              /* this render is a tall one */
+static int tall_shift;            /* its centre row is this much lower (whole rows) */
 static void proj_apply(void);
 static void set_height(int tall)
 {
@@ -287,7 +288,7 @@ void N_dre_backdrop(void)
     void (*orig)(void) = rt_wrap_orig("N_dre_backdrop", NULL);
     if (!tall_now) { orig(); return; }
     u32 off = RD32(0x579f94);
-    WR32(0x579f94, off + (u32)((tall_h - base_h * set_n) / 2));
+    WR32(0x579f94, off + (u32)((tall_h - base_h * set_n) / 2 - tall_shift));
     orig();
     WR32(0x579f94, off);
 }
@@ -337,16 +338,17 @@ void N_dre_render(void)
             VirtualAlloc(MEM + HR_SIDE_R, (size_t)W * Hs + 0x10000, MEM_COMMIT, PAGE_READWRITE);
             u16 head = RD16(0x57d9c8);
             u32 sinv = RD32(0x57d9cc), cosv = RD32(0x57d9d0);
-            u32 posx = RD32(0x57d9b8), posz = RD32(0x57d9c0);
+            u32 posx = RD32(0x57d9b8), posz = RD32(0x57d9c0), along = RD32(0x57d9c4);
             u32 pick = RD32(0x552164), counter = RD32(0x57d83c);
             u32 pick_x = RD32(0x579fd0), pick_y = RD32(0x579fd4), tilt = RD32(0x57d9d8);
             WR32(0x552164, 0);           /* no aiming / using in these, */
             WR32(0x579fd0, 0xffffffffu); /* and nothing recorded under the crosshair: the */
             WR32(0x579fd4, 0xffffffffu); /* drawers note the thing at that point in any render */
             set_height(1);
-            /* The tilt (pitch) is a shift of the picture (rows move by f * tan):
-               the sides get their own, so that every row the screen needs
-               from them lies inside them - looking down or up included.
+            /* The sides get their own centre row, so that every row the
+               screen needs from them lies inside them - looking down or up
+               included.  (Not their own tilt: the engine tilts around a point
+               one unit ahead of the eye, so near things would not join.)
                A screen row y (N x, view rows) at a column X across maps into a
                turned view at row hs + (y - hm) / Z', Z' = (|X| + 1) / sqrt 2. */
             {
@@ -370,9 +372,14 @@ void N_dre_render(void)
                         }
                 double hs = -lo + ((Hs - 2) - (hi - lo)) * 0.5;
                 if (hi - lo > Hs - 2) hs = -lo + 1;
-                s32 ts = (s32)floor((cy - hs) / f * 65536.0 + 0.5);
-                WR32(0x57d9d8, (u32)ts);
-                side_hr = cy - f * (ts / 65536.0);
+                /* the centre row that puts the horizon there (whole rows) */
+                double cs = floor(hs + f * ((s32)tilt / 65536.0) + 0.5);
+                WR32(0x57bec4u, (u32)(s32)floor(cs * 65536.0 + 0.5));
+                WR32(0x57bed8u, (u32)(s32)floor((cs + 0.5) / f * 65536.0 + 0.5));
+                WR32(0x575ec8u, (u32)(s32)((cs + 1.0) / f * 65536.0));
+                WR32(0x575eccu, (u32)(s32)(-(Hs - 1 - cs) / f * 65536.0));
+                tall_shift = (int)(cs - cy - 0.5 + 1000) - 1000;   /* rows the picture moved down */
+                side_hr = cs - f * ((s32)tilt / 65536.0);
                 main_hr = hm;
             }
             for (int side = 0; side < 2; side++) {
@@ -387,15 +394,20 @@ void N_dre_render(void)
                    the eye stays where it is. */
                 WR32(0x57d9b8, posx - cosv + RD32(e + 4));
                 WR32(0x57d9c0, posz - sinv + RD32(e));
+                /* and the position along the heading, which 4b46a0 keeps
+                   (pos x * cos + pos z * sin, 16.16) for the wall pass */
+                WR32(0x57d9c4, (u32)((s32)(((s64)(s32)RD32(0x57d9b8) * (s32)RD32(e + 4)) >> 16) +
+                                     (s32)(((s64)(s32)RD32(0x57d9c0) * (s32)RD32(e)) >> 16)));
                 guest_call_fn(orig, 2, side ? HR_SIDE_R : HR_SIDE_L, (u32)W);
                 WR32(0x57d83c, counter);
             }
             set_height(0);
-            WR32(0x57d9d8, tilt);
+            tall_shift = 0;
             WR32(0x579fd0, pick_x);
             WR32(0x579fd4, pick_y);
             WR32(0x57d9b8, posx);
             WR32(0x57d9c0, posz);
+            WR32(0x57d9c4, along);
             WR16(0x57d9c8, head);
             WR32(0x57d9cc, sinv);
             WR32(0x57d9d0, cosv);
