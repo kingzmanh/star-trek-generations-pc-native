@@ -252,6 +252,34 @@ void N_brief_flash(void)
     rt_wrap_orig("N_brief_flash", NULL)();
 }
 
+/* 4cc6e0(path, archive, flag) "ResAttach": the resource manager serves the
+   files of an archive under a path.  The music is one archive per disc
+   (MUSIC.1 / MUSIC.2) under <hd>\DATA\MUSIC, and the game attaches only the
+   one of the disc it thinks is in the drive - a track from the other disc
+   is not found and the mission plays without music.  Both discs are here:
+   with one music archive the other is attached under the same path too. */
+void N_res_attach(void)
+{
+    void (*orig)(void) = rt_wrap_orig("N_res_attach", NULL);
+    u32 dir = ARG(0), arc = ARG(1), flag = ARG(2);
+    char name[300] = "";
+    for (int i = 0; arc && i < 299 && RD8(arc + i); i++) name[i] = (char)RD8(arc + i), name[i + 1] = 0;
+    orig();
+    size_t l = strlen(name);
+    if (l < 7 || _strnicmp(name + l - 7, "MUSIC.", 6) || (name[l - 1] != '1' && name[l - 1] != '2')) return;
+    u32 keep = cpu.r[R_EAX];
+    static const u32 scratch = 0x3ff00000u;
+    VirtualAlloc(MEM + scratch, 0x1000, MEM_COMMIT, PAGE_READWRITE);
+    name[l - 1] = name[l - 1] == '1' ? '2' : '1';
+    memcpy(MEM + scratch, name, l + 1);
+    u32 regs[8];
+    memcpy(regs, cpu.r, sizeof regs);
+    guest_call_fn(orig, 3, dir, scratch, flag);
+    rt_log("music: %s attached too -> %08x\n", name, cpu.r[R_EAX]);
+    memcpy(cpu.r, regs, sizeof regs);
+    cpu.r[R_EAX] = keep;
+}
+
 /* 4d6b16(sound): is it still playing? */
 void N_sound_playing(void)
 {
