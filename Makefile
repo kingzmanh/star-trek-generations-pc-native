@@ -67,7 +67,7 @@ build/release/game.exe: $(OBJS)
 SETUP_SRCS := $(wildcard installer/*.c)
 SETUP_LIBS := -lcomctl32 -lcomdlg32 -lole32 -luuid -lshell32 -ladvapi32
 
-$(B)/setup_res.o: installer/setup.rc installer/setup.manifest build/release/game.exe
+$(B)/setup_res.o: installer/setup.rc installer/setup.manifest build/release/game.exe hd/weapon_hd.pack
 	windres -I installer $< -o $@
 
 build/setup.exe: $(SETUP_SRCS) installer/setup.h installer/install.h src/rt/game.h $(B)/setup_res.o

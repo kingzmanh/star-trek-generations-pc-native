@@ -1,3 +1,4 @@
 #include <windows.h>
 1 RT_MANIFEST "setup.manifest"
 GAMEEXE RCDATA "../build/release/game.exe"
+WEAPONHD RCDATA "../hd/weapon_hd.pack"

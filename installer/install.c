@@ -336,6 +336,18 @@ int do_install(const InstallOpts *o, void (*cb)(u64, u64, void *), void *user)
         if (ico) { inject_icon_ico(exe, ico, ln); free(ico); }
     }
 
+    /* the AI-upscaled weapon frames (compact HUD), next to the exe in hd\ */
+    {
+        HRSRC r = FindResourceA(NULL, "WEAPONHD", (LPCSTR)RT_RCDATA);
+        if (r) {
+            char d[MAX_PATH * 2];
+            snprintf(d, sizeof d, "%s\\hd", o->dir);
+            CreateDirectoryA(d, NULL);
+            snprintf(p, sizeof p, "%s\\weapon_hd.pack", d);
+            if (!write_file(p, LockResource(LoadResource(NULL, r)), SizeofResource(NULL, r))) return 0;
+        }
+    }
+
     /* 4. uninstaller, shortcuts */
     char me[MAX_PATH * 2];
     GetModuleFileNameA(NULL, me, sizeof me);
@@ -361,6 +373,8 @@ int do_uninstall(const char *dir)
     DeleteFileA(dt);
     RegDeleteKeyA(HKEY_CURRENT_USER, UNINSTALL_KEY);
     snprintf(p, sizeof p, "%s\\game", dir);
+    delete_tree(p);
+    snprintf(p, sizeof p, "%s\\hd", dir);   /* the AI weapon frames */
     delete_tree(p);
     static const char *files[] = {GAME_SHORT ".exe", "uninstall.exe", GAME_SHORT ".ini", GAME_SHORT "_registry.txt", GAME_SHORT ".log", GAME_SHORT "_setup.log"};
     for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
