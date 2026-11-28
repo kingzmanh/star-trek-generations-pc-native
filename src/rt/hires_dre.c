@@ -352,6 +352,10 @@ void N_dre_render(void)
    fire, using things).  The game gives it in its own 1x view coordinates;
    DRE's screen is N x (and wider) - aim at the centre of the same N x N block. */
 int dre_wide_ext(void) { return wide_ext; }
+/* a 3D frame is rendered but not on the screen yet (the game copies it
+   there next): showing the screen now would show the old picture with the
+   new one - e.g. a palette change (the hit flash) in between */
+int dre_frame_pending(void) { return frame_n >= 2 && lo_copy && !dst_mem && now_ms() - frame_ms < 200; }
 
 /* compact HUD: the view's weapon is lifted out of the 3D and drawn at the
    screen's bottom (present.c).  40a556 = the surface's sprite draw; from
@@ -439,6 +443,11 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
 {
     hires_layer.valid = 0;
     int n = frame_n;
+    {   /* debug: why the N x picture is not used this time (logged when it changes) */
+        static int last_why = -1;
+        int why = n < 2 ? 1 : !dst_mem ? 2 : dst_mem != mem ? 3 : now_ms() - frame_ms > 250 ? 4 : !lo_copy ? 5 : 0;
+        if (dre_hires_debug && why != last_why) { rt_log("dre compose: %s (dst %08x mem %08x age %u)\n", why ? (const char *[]){"", "n<2", "no dst", "other surface", "old frame", "no copy"}[why] : "ok", dst_mem, mem, now_ms() - frame_ms); last_why = why; }
+    }
     if (n < 2 || !dst_mem || dst_mem != mem || now_ms() - frame_ms > 250 || !lo_copy) return;
     int W = base_w * n, H = base_h * n, Wr = eng_w;
     layer = realloc(layer, (size_t)W * H * 4);
@@ -474,6 +483,10 @@ void dre_compose(u32 mem, int pitch, const u32 *pal)
                 for (int xx = 0; xx < n; xx++) o[xx] = argb[h[xx]];
             }
         }
+    }
+    {
+        static int last_any = -1;
+        if (dre_hires_debug && any != last_any) { rt_log("dre compose: %s\n", any ? "picture matches" : "NO pixel matches the screen"); last_any = any; }
     }
     if (!any) return;
     dre_weapon.valid = 0;

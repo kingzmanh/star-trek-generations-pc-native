@@ -177,11 +177,17 @@ static void key_event(u32 vk, int down)
         return;
     }
     WPARAM w = vk;
-    LPARAM l = down ? 1 : (LPARAM)0xc0000001u;
+    /* the scan code too (bits 16-23, 24 = extended), like a real key: the
+       game also reads the keyboard through DirectInput (dik_event) */
+    u32 sc = MapVirtualKeyA(vk, 0 /* MAPVK_VK_TO_VSC */) & 0xff;
+    int ext = vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN || vk == VK_INSERT || vk == VK_DELETE ||
+              vk == VK_HOME || vk == VK_END || vk == VK_PRIOR || vk == VK_NEXT || vk == VK_RCONTROL;
+    LPARAM l = (LPARAM)(1u | (sc << 16) | (ext ? 1u << 24 : 0) | (down ? 0 : 0xc0000000u));
     wasd_map(&w, &l, down);
     int mapped = w != vk;
     vk = (u32)w;
     keys[vk & 0xff] = down ? 0x80 : 0;
+    dik_event(l, down);
     wm_key(down ? WM_KEYDOWN : WM_KEYUP, vk, (u32)l);
     if (down && !mapped) {
         u32 ch = 0;

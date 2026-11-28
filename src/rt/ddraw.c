@@ -204,6 +204,8 @@ void ddraw_flush(void)
 
 static void present_now(void)
 {
+    int dre_frame_pending(void);
+    if (dre_frame_pending()) { present_pending = 1; return; }   /* the blit that follows shows it */
     present_pending = 0;
     last_present = now_ms();
     if (!primary) return;

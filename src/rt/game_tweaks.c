@@ -240,6 +240,21 @@ void N_view_mouse(void)
 {
     int x;
     u32 v = cpu.r[R_ECX];
+    {   /* test: <ENV>HITFLASH=ms - from then on every 2 s the view's hit flash
+           (43199c: palette blended to red, slot 0 of view+0x4a4), as when hit */
+        static int on = -1;
+        static u32 next;
+        extern u32 win_time(void);
+        if (on < 0) on = getenv(ENV("HITFLASH")) ? atoi(getenv(ENV("HITFLASH"))) : 0;
+        if (on > 0 && win_time() >= (u32)on && win_time() >= next) {
+            u32 f = v + 0x4a4;
+            WR32(f + 0x00, 0); WR32(f + 0x04, 255); WR32(f + 0x08, 0); WR32(f + 0x0c, 0);
+            WR32(f + 0x10, 0x60); WR32(f + 0x14, 0); WR32(f + 0x18, 0);
+            WR32(f + 0x1c, 80); WR32(f + 0x20, 250); WR32(f + 0x24, 700);
+            next = win_time() + 2000;
+            rt_log("test: hit flash\n");
+        }
+    }
     int in = wide_view_x(&x);
     rt_wrap_orig("N_view_mouse", NULL)();
     if (!in) return;
