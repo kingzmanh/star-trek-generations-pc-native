@@ -518,12 +518,16 @@ static void put(const char *key, int v)
 void settings_load(void)
 {
     snprintf(ini_path, sizeof ini_path, "%s\\" GAME_SHORT ".ini", rt_exe_dir);
-    /* the picture itself is not a setting: the best of it, always - the
-       picture fitted to the window in 4:3, smooth (bicubic) with a little
-       sharpening, the 3D at 4x, movies in full colour filling the screen */
-    opt_filter = 2; opt_sharpen = 1; opt_fxaa = 0; opt_aspect = 0; opt_showfps = 0;
-    opt_scale = 0; opt_moviecolor = 1; opt_moviefull = 1; opt_render = 4;
     opt_fullscreen = ini_int("video", "Fullscreen", 1, 0, 1);
+    opt_filter = ini_int("video", "Filter", 2, 0, 4);
+    opt_sharpen = ini_int("video", "Sharpen", 1, 0, 3);
+    opt_fxaa = ini_int("video", "FXAA", 0, 0, 1);
+    opt_aspect = ini_int("video", "Aspect", 0, 0, 2);
+    opt_showfps = ini_int("video", "ShowFPS", 0, 0, 1);
+    opt_scale = ini_int("video", "Resolution", 0, 0, 4);
+    opt_moviecolor = ini_int("video", "MovieColor", 1, 0, 1);
+    opt_moviefull = ini_int("video", "MovieFill", 1, 0, 1);
+    opt_render = ini_int("video", "RenderScale", 4, 1, 4);
     opt_mouselook = ini_int("video", "MouseLook", 0, 0, 1);
     opt_wide = ini_int("video", "Widescreen3D", 1, 0, 1);
     opt_fov = ini_int("video", "Fov", 90, 90, 120);
@@ -547,6 +551,15 @@ static void settings_save(void)
 {
     if (getenv(ENV("HIDDEN"))) return;
     put("Fullscreen", opt_fullscreen);
+    put("Filter", opt_filter);
+    put("Sharpen", opt_sharpen);
+    put("FXAA", opt_fxaa);
+    put("Aspect", opt_aspect);
+    put("ShowFPS", opt_showfps);
+    put("Resolution", opt_scale);
+    put("MovieColor", opt_moviecolor);
+    put("MovieFill", opt_moviefull);
+    put("RenderScale", opt_render);
     put("MouseLook", opt_mouselook);
     put("Widescreen3D", opt_wide);
     put("Fov", opt_fov);
@@ -561,7 +574,16 @@ static WINDOWPLACEMENT wpl = { sizeof wpl };
 
 static void update_checks(void)
 {
+    CheckMenuRadioItem(g_menu, ID_FILTER, ID_FILTER + 4, ID_FILTER + opt_filter, MF_BYCOMMAND);
+    CheckMenuRadioItem(g_menu, ID_SHARP, ID_SHARP + 3, ID_SHARP + opt_sharpen, MF_BYCOMMAND);
+    CheckMenuRadioItem(g_menu, ID_ASPECT, ID_ASPECT + 2, ID_ASPECT + opt_aspect, MF_BYCOMMAND);
+    CheckMenuRadioItem(g_menu, ID_SCALE, ID_SCALE + 4, ID_SCALE + opt_scale, MF_BYCOMMAND);
+    CheckMenuItem(g_menu, ID_FXAA, MF_BYCOMMAND | (opt_fxaa ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_menu, ID_MOVIECOLOR, MF_BYCOMMAND | (opt_moviecolor ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_menu, ID_MOVIEFULL, MF_BYCOMMAND | (opt_moviefull ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuRadioItem(g_menu, ID_RENDER + 1, ID_RENDER + 4, ID_RENDER + opt_render, MF_BYCOMMAND);
     CheckMenuItem(g_menu, ID_FULLSCREEN, MF_BYCOMMAND | (opt_fullscreen ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_menu, ID_SHOWFPS, MF_BYCOMMAND | (opt_showfps ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_WIDE, MF_BYCOMMAND | (opt_wide ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_MOUSELOOK, MF_BYCOMMAND | (opt_mouselook ? MF_CHECKED : MF_UNCHECKED));
     for (int k = 0; k < 4; k++) CheckMenuItem(g_menu, ID_FOV + k, MF_BYCOMMAND | (opt_fov == 90 + 10 * k ? MF_CHECKED : MF_UNCHECKED));
@@ -569,21 +591,81 @@ static void update_checks(void)
 
 static HMENU build_menu(void)
 {
-    HMENU bar = CreateMenu(), game = CreatePopupMenu(), fov = CreatePopupMenu(), view = CreatePopupMenu(),
-          help = CreatePopupMenu();
-    AppendMenuW(game, MF_STRING, ID_WIDE, L"&Widescreen");
-    for (int k = 0; k < 4; k++) {
-        wchar_t t[48];
-        swprintf(t, 48, L"%d\u00b0%ls", 90 + 10 * k, k == 0 ? L"  (original)" : L"");
-        AppendMenuW(fov, MF_STRING, ID_FOV + k, t);
+    HMENU bar = CreateMenu(), video = CreatePopupMenu(), asp = CreatePopupMenu(), filt = CreatePopupMenu(),
+          sharp = CreatePopupMenu(), view = CreatePopupMenu(), winm = CreatePopupMenu(), help = CreatePopupMenu();
+    AppendMenuW(filt, MF_STRING, ID_FILTER + 2, L"Bicubic  (smooth and sharp - default)");
+    AppendMenuW(filt, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(filt, MF_STRING, ID_FILTER + 0, L"Nearest  (sharp pixels)");
+    AppendMenuW(filt, MF_STRING, ID_FILTER + 1, L"Bilinear  (smooth)");
+    AppendMenuW(filt, MF_STRING, ID_FILTER + 3, L"Sharp bilinear  (crisp pixels, even sizes)");
+    AppendMenuW(filt, MF_STRING, ID_FILTER + 4, L"xBR  (smooth edges, made for pixel art)");
+    AppendMenuW(sharp, MF_STRING, ID_SHARP + 0, L"Off");
+    AppendMenuW(sharp, MF_STRING, ID_SHARP + 1, L"Low");
+    AppendMenuW(sharp, MF_STRING, ID_SHARP + 2, L"Medium");
+    AppendMenuW(sharp, MF_STRING, ID_SHARP + 3, L"High");
+    AppendMenuW(asp, MF_STRING, ID_ASPECT + 0, L"Keep aspect 4:3  (black bars if the window doesn't match)");
+    AppendMenuW(asp, MF_STRING, ID_ASPECT + 1, L"Stretch to window");
+    AppendMenuW(asp, MF_STRING, ID_ASPECT + 2, L"Integer scaling  (pixel-exact)");
+    HMENU res = CreatePopupMenu();
+    AppendMenuW(res, MF_STRING, ID_SCALE + 0, L"Match window  (default)");
+    AppendMenuW(res, MF_SEPARATOR, 0, NULL);
+    for (int s = 1; s <= 4; s++) {
+        wchar_t t[64];
+        swprintf(t, 64, L"%dx  (%d x %d)%ls", s, 640 * s, 480 * s, s == 1 ? L"  original" : L"");
+        AppendMenuW(res, MF_STRING, ID_SCALE + s, t);
     }
-    AppendMenuW(game, MF_POPUP, (UINT_PTR)fov, L"&Field of view");
-    AppendMenuW(game, MF_STRING, ID_MOUSELOOK, L"&Mouse look\tQ");
+    AppendMenuW(res, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(res, MF_STRING | MF_GRAYED, 0, L"The game's pictures and movies are 640x480: this is the size");
+    AppendMenuW(res, MF_STRING | MF_GRAYED, 0, L"the Upscale Filter makes them before they fit the screen");
+    HMENU rend = CreatePopupMenu();
+    for (int s = 1; s <= 4; s++) {
+        wchar_t t[80];
+        swprintf(t, 80, L"%dx%ls", s, s == 1 ? L"  (original)" : s == 4 ? L"  (default)" : L"");
+        AppendMenuW(rend, MF_STRING, ID_RENDER + s, t);
+    }
+    AppendMenuW(rend, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(rend, MF_STRING | MF_GRAYED, 0, L"The 3D of the away missions is drawn at this many times");
+    AppendMenuW(rend, MF_STRING | MF_GRAYED, 0, L"the original resolution (takes effect on the next mission)");
+    AppendMenuW(video, MF_POPUP, (UINT_PTR)rend, L"&Internal Resolution (3D)");
+    AppendMenuW(video, MF_POPUP, (UINT_PTR)res, L"&Resolution");
+    AppendMenuW(video, MF_POPUP, (UINT_PTR)asp, L"&Aspect Ratio");
+    AppendMenuW(video, MF_POPUP, (UINT_PTR)filt, L"Upscale &Filter");
+    AppendMenuW(video, MF_STRING, ID_FXAA, L"Anti-aliasing (&FXAA)");
+    AppendMenuW(video, MF_POPUP, (UINT_PTR)sharp, L"&Sharpening (contrast adaptive)");
+    AppendMenuW(video, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(video, MF_STRING, ID_MOVIECOLOR, L"&Movies in full colour  (24-bit, off = the game's 16-bit)");
+    AppendMenuW(video, MF_STRING, ID_MOVIEFULL, L"Movies &fill the screen  (off = the original letterbox in 4:3)");
+    for (int k = 1; k <= 3; k++) { wchar_t t[32]; swprintf(t, 32, L"%d x %d", 640 * k, 480 * k); AppendMenuW(winm, MF_STRING, ID_WIN + k, t); }
+    AppendMenuW(view, MF_POPUP, (UINT_PTR)winm, L"&Window Size");
     AppendMenuW(view, MF_STRING, ID_FULLSCREEN, L"&Fullscreen\tAlt+Enter");
+    AppendMenuW(view, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(view, MF_STRING, ID_SHOWFPS, L"Show FPS in title");
     AppendMenuW(help, MF_STRING, ID_CONTROLS, L"&Controls...");
     AppendMenuW(help, MF_STRING, ID_ABOUT, L"&About...");
+    HMENU game = CreatePopupMenu();
+    AppendMenuW(game, MF_STRING, ID_WIDE, L"&Widescreen 3D in away missions");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"In a window wider than 4:3, the 3D fills the whole window, the panels stay in their place");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"(not with Aspect Ratio: Stretch to window)");
+    AppendMenuW(game, MF_SEPARATOR, 0, NULL);
+    {
+        HMENU fov = CreatePopupMenu();
+        for (int k = 0; k < 4; k++) {
+            wchar_t t[48];
+            swprintf(t, 48, L"%d degrees%ls", 90 + 10 * k, k == 0 ? L"  (original)" : L"");
+            AppendMenuW(fov, MF_STRING, ID_FOV + k, t);
+        }
+        AppendMenuW(fov, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(fov, MF_STRING | MF_GRAYED, 0, L"How wide the away missions' 3D view sees, side to side");
+        AppendMenuW(game, MF_POPUP, (UINT_PTR)fov, L"&Field of view in away missions");
+    }
+    AppendMenuW(game, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(game, MF_STRING, ID_MOUSELOOK, L"&Mouse look in away missions	Q");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"The mouse turns and tilts the view, the cursor is the crosshair,");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"left button uses the item in hand (fires), right button takes");
+    AppendMenuW(game, MF_STRING | MF_GRAYED, 0, L"W/S walk, A/D step sideways; Q switches it off and on");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)video, L"&Video");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)game, L"&Game");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"&View");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"Vie&w");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)help, L"&Help");
     return bar;
 }
@@ -624,10 +706,9 @@ static const char *controls_text =
     "Away missions: arrow keys move and turn, the mouse aims and uses.\n"
     "Mouse look (Game menu, Q): the mouse turns, W/S/A/D move, the left button uses\n"
     "the item in hand (fires the phaser), the right button takes what is under the crosshair.\n"
-    "Widescreen and Field of view (Game menu) apply to the 3D levels.\n"
     "Esc: skip a movie / open the game's Options menu (save, load, quit).\n\n"
     "Alt+Enter: fullscreen / window.\n"
-    "The menu bar (Game, View, Help) is shown in window mode.";
+    "The menu bar (Video, View, Help) is shown in window mode.";
 static const char *about_text =
     "Star Trek Generations - PC Native\n\n"
     "The original 1997 game's own code (sgens.exe) recompiled to run\n"
