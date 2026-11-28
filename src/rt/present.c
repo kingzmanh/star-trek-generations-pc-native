@@ -1140,6 +1140,7 @@ void present_toggle_mouselook(void)   /* Q: look -> aim -> pointer -> look */
     opt_mousemode = (opt_mousemode + 1) % 3;
     opt_mouselook = opt_mousemode == 0;
     mm_notice_ms = now_ms();
+    { void win_cursor_refresh(void); win_cursor_refresh(); }
     rt_log("mouse mode %d (Q)\n", opt_mousemode);
     settings_save();
     update_checks();

@@ -619,7 +619,9 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (lp == last_lp && wp == last_wp) return 0;
             last_lp = lp; last_wp = wp;
         }
-        map_mouse(lp, &glp); di_motion(glp); wm_mouse(WM_MOUSEMOVE, (u32)wp, glp & 0xffff, glp >> 16); return 0;
+        map_mouse(lp, &glp); di_motion(glp); wm_mouse(WM_MOUSEMOVE, (u32)wp, glp & 0xffff, glp >> 16);
+        if (hidden) shown_cursor();   /* tests: no WM_SETCURSOR in a hidden window - the choice is logged */
+        return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_MBUTTONDOWN: case WM_MBUTTONUP:
         if (look_button(m == WM_RBUTTONDOWN || m == WM_RBUTTONUP, m == WM_RBUTTONDOWN)) return 0;
         if (look_state) glp = 320u | (126u << 16);   /* mouse look: clicks go to the crosshair */
@@ -730,12 +732,31 @@ int win_pump(int wait)
    messages while the pointer is on the window.  A briefing waits for the
    queue to be empty before it loads the mission and makes PROCEED live, so
    PROCEED never flashed until Alt+Tab took the pointer away (issue #2). */
+HCURSOR res_cursor(u32 id);
+static HCURSOR shown_cursor_pick(void);
 static HCURSOR shown_cursor(void)
 {
+    HCURSOR c = shown_cursor_pick();
+    static HCURSOR last;
+    if (c != last && getenv(ENV("DREDEBUG"))) {
+        rt_log("cursor shown: %s\n", c == res_cursor(140) ? "game crosshair" : c == res_cursor(103) ? "game arrow" : c ? "other" : "none");
+        last = c;
+    }
+    return c;
+}
+static HCURSOR shown_cursor_pick(void)
+{
     if (cursor_hidden) return NULL;
-    if (opt_mousemode == 2 && !look_state && dre_active() && win_on_3d) return LoadCursorA(NULL, IDC_ARROW);   /* pointer mode */
+    /* away missions, the game's own cursors only: aim - its crosshair (140)
+       over the 3D from the first moment; pointer - its own arrow (103) */
+    if (!look_state && dre_active()) {
+        if (opt_mousemode == 1 && win_on_3d) { HCURSOR c = res_cursor(140); if (c) return c; }
+        if (opt_mousemode == 2) { HCURSOR c = res_cursor(103); if (c) return c; }
+    }
     return host_cursor ? host_cursor : LoadCursorA(NULL, IDC_ARROW);
 }
+static void cursor_refresh(void);
+void win_cursor_refresh(void) { cursor_refresh(); }
 static void cursor_refresh(void)
 {
     if (!hwnd) return;
