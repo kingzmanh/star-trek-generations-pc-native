@@ -612,6 +612,7 @@ static HMENU build_menu(void)
         swprintf(t, 48, L"%dx%ls", s, s == 1 ? L"  (original)" : s == 4 ? L"  (default)" : L"");
         AppendMenuW(rend, MF_STRING, ID_RENDER + s, t);
     }
+    AppendMenuW(video, MF_STRING, ID_WIDE, L"&Widescreen\tF1");
     AppendMenuW(video, MF_POPUP, (UINT_PTR)rend, L"&3D quality");
     AppendMenuW(video, MF_POPUP, (UINT_PTR)asp, L"&Aspect Ratio");
     AppendMenuW(video, MF_POPUP, (UINT_PTR)pic, L"&Picture");
@@ -626,7 +627,6 @@ static HMENU build_menu(void)
     AppendMenuW(help, MF_STRING, ID_CONTROLS, L"&Controls...");
     AppendMenuW(help, MF_STRING, ID_ABOUT, L"&About...");
     HMENU game = CreatePopupMenu();
-    AppendMenuW(game, MF_STRING, ID_WIDE, L"&Widescreen\tF1");
     {
         HMENU fov = CreatePopupMenu();
         for (int k = 0; k < 4; k++) {
@@ -680,7 +680,7 @@ static const char *controls_text =
     "Away missions: arrow keys move and turn, the mouse aims and uses.\n"
     "Mouse look (Game menu, Q): the mouse turns, W/S/A/D move, the left button uses\n"
     "the item in hand (fires the phaser), the right button takes what is under the crosshair.\n"
-    "F1 (Game menu): widescreen on / off in the away missions.\n"
+    "F1 (Video menu): widescreen on / off in the away missions.\n"
     "Esc: skip a movie / open the game's Options menu (save, load, quit).\n\n"
     "Alt+Enter: fullscreen / window.\n"
     "The menu bar (Video, Game, View, Help) is shown in window mode.";
