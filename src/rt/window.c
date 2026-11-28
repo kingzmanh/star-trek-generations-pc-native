@@ -429,6 +429,11 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_SYSCHAR: if (wp == VK_RETURN) return 0; break;
     case WM_COMMAND: if (present_menu_command(LOWORD(wp))) { InvalidateRect(h, NULL, FALSE); return 0; } break;
     case WM_KEYDOWN:
+        if (wp == VK_F1) {   /* widescreen on / off */
+            void present_toggle_wide(void);
+            if (!(lp & (1 << 30))) present_toggle_wide();
+            return 0;
+        }
         if (wp == 'Q' && dre_active()) {   /* mouse look on / off */
             void present_toggle_mouselook(void);
             if (!(lp & (1 << 30))) present_toggle_mouselook();
@@ -436,7 +441,7 @@ static LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         win_input_count++; wasd_map(&wp, &lp, 1); keys[wp & 0xff] = 0x80; dik_event(lp, 1); wm_key(WM_KEYDOWN, (u32)wp, (u32)lp); return 0;
     case WM_KEYUP:
-        if (wp == 'Q' && dre_active()) return 0;
+        if (wp == VK_F1 || (wp == 'Q' && dre_active())) return 0;
         wasd_map(&wp, &lp, 0); keys[wp & 0xff] = 0; dik_event(lp, 0); wm_key(WM_KEYUP, (u32)wp, (u32)lp); return 0;
     case WM_MOUSEWHEEL: di_mouse_wheel((short)HIWORD(wp)); return 0;
     case WM_CHAR: if (wasd_held || ((wp == 'q' || wp == 'Q') && dre_active())) return 0; wm_key(WM_CHAR, (u32)wp, (u32)lp); return 0;
