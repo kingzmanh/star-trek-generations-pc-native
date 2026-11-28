@@ -84,7 +84,47 @@ u32 rt_ramp_div(u32 *eax, int which)
 void N_player_update(void)
 {
     u32 p = cpu.r[R_ECX];
+    {   /* test: <ENV>FLOAT=ms switches the floating mode on (the player's 440c72, as the mission script does) */
+        static int done;
+        const char *f = getenv(ENV("FLOAT"));
+        extern u32 win_time(void);
+        if (f && !done && win_time() >= (u32)atoi(f)) {
+            done = 1;
+            u32 regs[8];
+            memcpy(regs, cpu.r, sizeof regs);
+            cpu.r[R_ECX] = p;
+            guest_call(0x440c72u, 1, 1u);
+            memcpy(cpu.r, regs, sizeof regs);
+            rt_log("test: floating mode on\n");
+        }
+    }
+    /* The floating movement mode (+0x148, switched on by the mission script,
+       e.g. inside the creature on Antilios): there the controls change the
+       gravity and the damping by a fixed amount every frame (43ad04, with
+       the 0x40 flag) instead of by the time that passed, so the movement
+       depended on the frame rate - at today's rates the opening on Antilios
+       could not be reached (PCem players lower the CPU clock for it).  In
+       that mode only, the controls run 20 times a second with the time step
+       of those 50 ms, like on a 1997 PC; the picture stays at full rate. */
+    {
+        static u32 acc;
+        u32 dt = RD32(0x546d68);
+        if (RD32(p + 0x148) && !getenv(ENV("FLOATOLD"))) {
+            acc += dt;
+            if (acc < 50) goto after;              /* not this frame (mouse look still turns) */
+            WR32(0x546d68, acc);
+            acc = 0;
+            rt_wrap_orig("N_player_update", NULL)();
+            WR32(0x546d68, dt);
+            extern int dre_hires_debug;
+            static u32 n, t0;
+            if (dre_hires_debug && ++n % 20 == 0) { rt_log("player: floating mode, controls %u/s\n", 20000u / (now_ms() - t0 + 1)); t0 = now_ms(); }
+            goto after;
+        }
+        acc = 0;
+    }
     rt_wrap_orig("N_player_update", NULL)();
+after:
     {   /* mouse look (window.c): the motion since the last frame turns (4b6790,
            heading += angle) and tilts (4b67a0, pitch -= angle) the view; the
            game's cursor stays on the centre of the view as the crosshair */
