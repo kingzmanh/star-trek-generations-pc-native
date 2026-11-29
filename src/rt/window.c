@@ -855,17 +855,27 @@ static void mouselook_update(void)
         /* switched off by the player: the cursor back in the middle of the
            lower screen (the panel) */
         if (!opt_mouselook && dre_active()) {
-            if (hwnd && !hidden) {
-                RECT r;
-                GetClientRect(hwnd, &r);
-                int x, y, w, h;
-                dest_rect(r.right, r.bottom, &x, &y, &w, &h);
-                POINT p = { x + 320 * w / 640, y + 360 * h / 480 };
-                ClientToScreen(hwnd, &p);
-                SetCursorPos(p.x, p.y);
+            /* the compact HUD's inventory (Tab): the pointer to the middle of
+               its small viewscreen (looting), the game's cursor on the same thing */
+            int present_compact_viewscreen(int *wx, int *wy), wx, wy;
+            if (present_compact_viewscreen(&wx, &wy)) {
+                if (hwnd && !hidden) { POINT p = { wx, wy }; ClientToScreen(hwnd, &p); SetCursorPos(p.x, p.y); }
+                rt_log("mouse look off: pointer to the viewscreen at %d,%d\n", wx, wy);
+                di_motion(324 | (381u << 16));
+                wm_mouse(WM_MOUSEMOVE, 0, 324, 381);
+            } else {
+                if (hwnd && !hidden) {
+                    RECT r;
+                    GetClientRect(hwnd, &r);
+                    int x, y, w, h;
+                    dest_rect(r.right, r.bottom, &x, &y, &w, &h);
+                    POINT p = { x + 320 * w / 640, y + 360 * h / 480 };
+                    ClientToScreen(hwnd, &p);
+                    SetCursorPos(p.x, p.y);
+                }
+                di_motion(320 | (360u << 16));
+                wm_mouse(WM_MOUSEMOVE, 0, 320, 360);
             }
-            di_motion(320 | (360u << 16));
-            wm_mouse(WM_MOUSEMOVE, 0, 320, 360);
         }
     }
     cursor_refresh();

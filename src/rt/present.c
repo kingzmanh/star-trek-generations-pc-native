@@ -751,6 +751,16 @@ static void draw_compact(UINT cw, UINT ch, int dx, int dy, int dw, int dh, UINT 
     }
 }
 
+/* window.c: the compact HUD's inventory is open (Tab) - the middle of its
+   small viewscreen in the window (cl.comm is laid out every frame) */
+int present_compact_viewscreen(int *wx, int *wy)
+{
+    if (opt_hud != 2 || !inv_open || !cl.valid || !hires_layer.split) return 0;
+    *wx = (cl.comm.x0 + cl.comm.x1) / 2;
+    *wy = (cl.comm.y0 + cl.comm.y1) / 2;
+    return 1;
+}
+
 /* window.c: what the pointer is on in the compact HUD - 1 the inventory,
    3 the viewscreen (gx, gy: there in the game's screen), 2 another piece
    (not the game's), 0 the 3D */
